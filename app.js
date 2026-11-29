@@ -309,6 +309,10 @@
   function viewLogin() {
     renderChrome();
     let tab = store.get('loginTab') === 'admin' ? 'admin' : 'member';
+    // Link from the PIN SMS: ?id=ATFS-0003 fills in the ID (never the PIN), then the address is cleaned.
+    let linkId = '';
+    try { linkId = (new URLSearchParams(location.search).get('id') || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20); } catch (e) { linkId = ''; }
+    if (linkId) { tab = /^ATFS-/.test(linkId) ? 'member' : 'admin'; try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* ignore */ } }
     view.innerHTML = '<div class="lhead"><img src="logo-seal.svg" alt="" width="132" height="132"><h1>At-Taqwa Somiti</h1><p>Assalamu alaikum. Sign in to continue.</p></div>' +
       '<form id="lf" class="lcard"><div class="seg"><button type="button" id="tm">Member</button><button type="button" id="ta">Admin</button></div>' +
       '<label for="lid" id="lidl"></label><input id="lid" autocomplete="username" autocapitalize="characters" autocorrect="off" spellcheck="false" required>' +
@@ -327,6 +331,7 @@
     const cells = view.querySelectorAll('.pinc i');
     const paintPin = () => { const p = $('#lpin'); const v = p.value.replace(/\D/g, '').slice(0, 6); if (v !== p.value) p.value = v; cells.forEach((c, i) => { c.className = (i < v.length ? 'f' : '') + (i === Math.min(v.length, 5) ? ' cur' : ''); }); };
     $('#lpin').oninput = paintPin; paintPin();
+    if (linkId) { $('#lid').value = linkId; setTimeout(() => $('#lpin').focus(), 100); }
     $('#lf').onsubmit = async (e) => {
       e.preventDefault();
       const b = $('#lbtn'); b.disabled = true; b.textContent = 'Checking…'; $('#lerr').textContent = '';

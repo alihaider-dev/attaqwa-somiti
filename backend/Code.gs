@@ -36,6 +36,7 @@ const CASH_COLS = ['Date', 'Type', 'From', 'To', 'Amount', 'Note', 'Ref', 'Enter
 const RECON_COLS = ['Date', 'Account', 'Statement Balance', 'App Balance', 'Difference', 'Note', 'Entered At', 'Entered By'];
 const DEFAULT_SETTINGS = [
   ['SOMITI_NAME', 'At-Taqwa Somiti', 'Shown in app and SMS'],
+  ['APP_URL', 'https://alihaider-dev.github.io/attaqwa-somiti/', 'App address put in the PIN SMS'],
   ['SERVICE_CHARGE_PER_MONTH', 20, 'Tk added per deposit month'],
   ['RECEIPT_PREFIX', 'ATS', 'Receipt format ATS-2026-0001'],
   ['SMS_ON_PAYMENT', 'YES', 'YES or NO'],
@@ -759,6 +760,13 @@ function listUsers_() {
   }));
 }
 
+/** PIN SMS with a tap-to-open link. The link fills in the ID only, never the PIN. Kept under 160 characters (one SMS). */
+function pinSmsText_(userId, pin) {
+  const st = getSettings_();
+  const url = String(st.APP_URL || 'https://alihaider-dev.github.io/attaqwa-somiti/').trim();
+  const link = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'id=' + encodeURIComponent(userId);
+  return (st.SOMITI_NAME || 'At-Taqwa Somiti') + ' app login. ID: ' + userId + ' PIN: ' + pin + '. Open: ' + link + ' Change PIN after login.';
+}
 function resetPin_(admin, userId, sendSms) {
   const u = rowsAsObjects_(CFG.TABS.USERS, USER_COLS).find(x => x.UserID === userId);
   if (!u) throw new Error('Unknown user');
@@ -767,7 +775,7 @@ function resetPin_(admin, userId, sendSms) {
   u.Salt = Utilities.getUuid(); u.PINHash = hash_(pin, u.Salt); u.FailedTries = 0; u.LockedUntil = ''; u.LockCount = 0; u.MustChangePin = 'YES';
   setCells_(CFG.TABS.USERS, u._row, USER_COLS, u);
   audit_(admin, 'reset_pin', { userId });
-  const msg = (getSettings_().SOMITI_NAME || 'At-Taqwa Somiti') + ' app login. ID: ' + userId + ' PIN: ' + pin + '. Change it after login.';
+  const msg = pinSmsText_(userId, pin);
   let sms = '';
   if (sendSms) sms = sendSms_(userId, u.Phone, msg);
   return { pin, sms, wa: waLink_(u.Phone, msg), waOnly: !normPhone_(u.Phone) && !!waNumber_(u.Phone) };
