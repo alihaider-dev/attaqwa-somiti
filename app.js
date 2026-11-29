@@ -90,10 +90,10 @@
       const fields = (o.fields || []).map((x) => '<label for="sh_' + x.id + '">' + esc(x.label) + '</label>' + (x.options
         ? '<select id="sh_' + x.id + '">' + x.options.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === x.value ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>'
         : '<input id="sh_' + x.id + '" type="' + (x.type || 'text') + '"' + (x.inputmode ? ' inputmode="' + x.inputmode + '"' : '') + ' value="' + esc(x.value || '') + '" placeholder="' + esc(x.placeholder || '') + '" autocomplete="off">')).join('');
-      w.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="' + esc(o.title || '') + '"><h2>' + esc(o.title || '') + '</h2>' +
+      w.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="' + esc(o.title || o.label || '') + '">' + (o.x ? '<button type="button" class="x" id="sh_x" aria-label="Close">✕</button>' : '') + (o.title ? '<h2>' + esc(o.title) + '</h2>' : '') +
         (o.text ? '<div class="shtext">' + esc(o.text).replace(/\n/g, '<br>') + '</div>' : '') + (o.html || '') + fields +
         (o.copy ? '<button type="button" class="btn sec" id="sh_copy">Copy</button>' : '') + '<div class="err" id="sh_err" role="alert"></div>' +
-        (o.items ? o.items.map((it, i) => '<button type="button" class="btn sec" data-i="' + i + '"' + (it.danger ? ' style="color:var(--red)"' : '') + '>' + esc(it.label) + '</button>').join('')
+        (o.items ? (o.row ? '<div class="shrow">' : '') + o.items.map((it, i) => '<button type="button" class="btn ' + (it.primary ? '' : it.danger ? 'redline' : 'sec') + '" data-i="' + i + '">' + esc(it.label) + '</button>').join('') + (o.row ? '</div>' : '')
           : '<button type="button" class="btn' + (o.danger ? ' danger' : '') + '" id="sh_ok">' + esc(o.ok || 'OK') + '</button>') +
         (o.cancel === false ? '' : '<button type="button" class="btn sec" id="sh_no">' + esc(o.cancel || 'Cancel') + '</button>') + '</div>';
       document.body.appendChild(w);
@@ -101,8 +101,9 @@
       const key = (e) => { if (e.key === 'Escape') close(null); };
       const close = (v) => { document.removeEventListener('keydown', key); w.remove(); done(v); };
       document.addEventListener('keydown', key);
-      w.onclick = (e) => { if (e.target === w && o.cancel !== false) close(null); };
+      w.onclick = (e) => { if (e.target === w && (o.cancel !== false || o.x)) close(null); };
       if (q('#sh_no')) q('#sh_no').onclick = () => close(null);
+      if (q('#sh_x')) q('#sh_x').onclick = () => close(null);
       if (q('#sh_copy')) q('#sh_copy').onclick = async () => { try { await navigator.clipboard.writeText(o.copy); q('#sh_copy').textContent = 'Copied ✓'; } catch (e) { q('#sh_copy').textContent = 'Could not copy: write it down'; } };
       w.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => close(o.items[+b.dataset.i]));
       if (q('#sh_ok')) q('#sh_ok').onclick = () => {
@@ -131,7 +132,7 @@
       const draw = () => {
         const q = w.querySelector('#pk_q').value.trim().toLowerCase();
         const f = list.filter((a) => !q || (a.name + ' ' + a.mid).toLowerCase().indexOf(q) >= 0);
-        w.querySelector('#pk_l').innerHTML = f.map((a) => '<button type="button" class="pk" data-mid="' + esc(a.mid) + '"><span class="pk-t"><span class="t">' + esc(a.name) + '</span><span class="s">' + esc(a.mid) + ' · paid up to ' + esc(a.paidUpTo) + (a.scOwed ? ' · SC due ' + tk(a.scOwed) : '') + '</span></span>' + statusChip(a.status) + '</button>').join('') || '<div class="muted" style="padding:16px 0">No member found</div>';
+        w.querySelector('#pk_l').innerHTML = f.map((a) => '<button type="button" class="pk" data-mid="' + esc(a.mid) + '"><span class="pk-t"><span class="t">' + esc(a.name) + '</span><span class="s">' + esc(a.mid) + ' · up to ' + esc(mlab(a.paidUpTo)) + (a.scOwed ? ' · SC due ' + tk(a.scOwed) : '') + '</span></span>' + statusChip(a.status) + '</button>').join('') || '<div class="muted" style="padding:16px 0">No member found</div>';
         w.querySelectorAll('.pk').forEach((b) => b.onclick = () => close(b.dataset.mid));
       };
       w.querySelector('#pk_q').oninput = draw; draw();
@@ -142,7 +143,7 @@
   const ask = (text, okLabel, danger) => sheet({ title: 'Please confirm', text, ok: okLabel || 'Yes, continue', danger }).then((v) => !!v);
   const info = (text, title) => sheet({ title: title || 'Note', text, ok: 'OK', cancel: false });
   const showPin = (id, pin, extra) => sheet({ title: 'First PIN for ' + id, html: '<div class="pin">' + esc(pin) + '</div><div class="shtext">' + esc(extra || '').replace(/\n/g, '<br>') + '<br>They must set their own PIN at first login.</div>', copy: pin, ok: 'Done', cancel: false });
-  const rowMenu = async (title, items) => { const it = await sheet({ title, items, cancel: 'Close' }); if (it && it.run) it.run(); };
+  const rowMenu = async (title, items, extra) => { const it = await sheet(Object.assign({ title, items, cancel: extra && extra.x ? false : 'Close' }, extra || {})); if (it && it.run) it.run(); };
   const kvRow = (l, v, raw) => '<div class="kv"><span class="l">' + esc(l) + '</span><span class="v">' + (raw ? v : esc(v)) + '</span></div>';
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const monthLabel = (k) => MON[k % 12] + '-' + Math.floor(k / 12);
@@ -166,24 +167,32 @@
   const isStaff = () => state.user && (state.user.role === 'admin' || state.user.role === 'management');
   const can = (p) => state.user && (state.user.role === 'admin' || (state.user.role === 'management' && (state.user.perms || []).indexOf(p) >= 0));
 
-  function statusChip(s) {
+  const dueN = (s) => +((String(s || '').match(/^(\d+)\s*Due/i) || [])[1] || 0);
+  const advN = (s) => +((String(s || '').match(/^(\d+)\s*Adv/i) || [])[1] || 0);
+  const mlab = (s) => String(s || '').replace('-', ' ');
+  const initials = (n) => { const w = String(n || '').trim().split(/\s+/).filter(Boolean); return ((w[0] ? Array.from(w[0])[0] : '') + (w.length > 1 ? Array.from(w[w.length > 2 ? 1 : w.length - 1])[0] : '')).toUpperCase() || '?'; };
+  const amt = (v) => (v === null || v === undefined || v === '' ? '-' : esc(v) + '<span class="tk">Tk</span>');
+  function statusChip(s, long) {
     s = String(s || '');
-    const cls = /due/i.test(s) ? 'due' : /adv/i.test(s) ? 'adv' : '';
-    return '<span class="chip ' + cls + '">' + esc(s || '-') + '</span>';
+    const d = dueN(s), a = advN(s);
+    if (d) return '<span class="chip due">' + d + (long ? ' mo' : '') + ' due</span>';
+    if (a) return '<span class="chip adv">' + a + (long ? ' mo' : '') + ' adv</span>';
+    if (/^paid$/i.test(s)) return '<span class="chip' + (long ? ' ok' : '') + '">' + (long ? 'Up to date' : 'Paid') + '</span>';
+    return '<span class="chip ' + (/due/i.test(s) ? 'due' : /adv/i.test(s) ? 'adv' : '') + '">' + esc(s || '-') + '</span>';
   }
 
   /* ---------- receipt image (share on WhatsApp) ---------- */
   async function shareReceipt(r) {
     const c = document.createElement('canvas'); c.width = 720; c.height = 900; const g = c.getContext('2d');
     g.fillStyle = '#ffffff'; g.fillRect(0, 0, 720, 900);
-    g.fillStyle = '#0f5b46'; g.fillRect(0, 0, 720, 150);
+    g.fillStyle = '#24513f'; g.fillRect(0, 0, 720, 150);
     g.fillStyle = '#ffffff'; g.font = 'bold 42px system-ui, sans-serif'; g.fillText('At-Taqwa Somiti', 40, 75);
     g.font = '26px system-ui, sans-serif'; g.fillText('Payment Receipt', 40, 118);
     let y = 210;
-    const line = (k, v, big) => { g.font = '24px system-ui, sans-serif'; g.fillStyle = '#68736e'; g.fillText(k, 40, y); g.fillStyle = big ? '#0f5b46' : '#1d2421'; g.font = (big ? 'bold 40px' : 'bold 28px') + ' system-ui, sans-serif'; g.fillText(String(v || '-').slice(0, 44), 40, y + (big ? 46 : 36)); y += big ? 96 : 80; };
+    const line = (k, v, big) => { g.font = '24px system-ui, sans-serif'; g.fillStyle = '#6c766f'; g.fillText(k, 40, y); g.fillStyle = big ? '#24513f' : '#17211c'; g.font = (big ? 'bold 40px' : 'bold 28px') + ' system-ui, sans-serif'; g.fillText(String(v || '-').slice(0, 44), 40, y + (big ? 46 : 36)); y += big ? 96 : 80; };
     line('Receipt No', r.receipt); line('Member', r.member); line('For', r.forText); line('Deposit date', r.date); if (r.collectedBy) line('Collected by', r.collectedBy);
     line('Amount', tk(r.amount) + ' Tk', true);
-    g.fillStyle = '#e3e8e5'; g.fillRect(40, 840, 640, 2); g.fillStyle = '#68736e'; g.font = '20px system-ui, sans-serif'; g.fillText('At-Taqwa Somiti app · ' + new Date().toLocaleString(), 40, 875);
+    g.fillStyle = '#e7eae5'; g.fillRect(40, 840, 640, 2); g.fillStyle = '#6c766f'; g.font = '20px system-ui, sans-serif'; g.fillText('At-Taqwa Somiti app · ' + new Date().toLocaleString(), 40, 875);
     const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
     const file = new File([blob], (r.receipt || 'receipt') + '.png', { type: 'image/png' });
     try {
@@ -202,30 +211,48 @@
   /* ---------- nav ---------- */
   const svg = (d) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
   const IC = {
-    dash: svg('<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>'),
+    dash: svg('<rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>'),
     users: svg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
-    plus: svg('<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>'),
+    plus: svg('<path d="M5 12h14"/><path d="M12 5v14"/>'),
     list: svg('<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>'),
     more: svg('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
     card: svg('<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>'),
-    user: svg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>')
+    user: svg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
+    chev: svg('<path d="m9 18 6-6-6-6"/>'),
+    back: svg('<path d="m15 18-6-6 6-6"/>'),
+    info: svg('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'),
+    userPlus: svg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>'),
+    link: svg('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
+    money: svg('<path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'),
+    book: svg('<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>'),
+    receipt: svg('<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/>'),
+    chart: svg('<path d="M3 3v18h18"/><path d="M8 17v-5"/><path d="M13 17V7"/><path d="M18 17v-8"/>'),
+    bell: svg('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'),
+    check: svg('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>'),
+    cloud: svg('<path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/>'),
+    lock: svg('<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'),
+    home: svg('<path d="M3 21h18"/><path d="M5 21V10l7-6 7 6v11"/><path d="M10 21v-5a2 2 0 0 1 4 0v5"/>')
   };
   function navItems() {
     if (!state.user) return [];
     if (!isStaff()) return [['#/accounts', IC.card, 'My Accounts'], ['#/more', IC.user, 'Settings']];
     const n = [['#/dashboard', IC.dash, 'Dashboard'], ['#/accounts', IC.users, 'Accounts']];
-    if (can('payments')) n.push(['#/pay', IC.plus, 'Payment']);
+    if (can('payments')) n.push(['#/pay', IC.plus, 'New payment', true]);
     n.push(['#/tx', IC.list, 'Activity'], ['#/more', IC.more, 'More']);
     return n;
   }
   function renderChrome() {
     const nav = $('#nav');
-    if (!state.user) { nav.classList.add('hidden'); $('#who').textContent = ''; return; }
-    if (state.user.mustChangePin) { nav.classList.add('hidden'); $('#who').textContent = state.user.id; return; }
-    $('#who').textContent = '';
-    const cur = location.hash.split('/').slice(0, 2).join('/');
-    nav.innerHTML = navItems().map(([h, i, l]) => '<a href="' + h + '" class="' + (cur === h ? 'on' : '') + '"' + (cur === h ? ' aria-current="page"' : '') + '><span class="i">' + i + '</span>' + l + '</a>').join('');
-    nav.classList.remove('hidden');
+    const out = !state.user || !!state.user.mustChangePin;
+    document.body.classList.toggle('auth', out);
+    const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = out ? '#24513f' : '#f4f5f2';
+    if (out) { nav.className = 'nav hidden'; $('#who').textContent = ''; return; }
+    $('#who').textContent = state.user.role === 'admin' ? 'Admin' : state.user.role === 'management' ? 'Management' : '';
+    let cur = location.hash.split('/').slice(0, 2).join('/');
+    if (cur === '#/ledger' || cur === '#/dues' || cur === '#/profile') cur = '#/accounts';
+    const items = navItems();
+    nav.innerHTML = items.map(([h, i, l, fab]) => '<a href="' + h + '" class="' + (fab ? 'fab ' : '') + (cur === h ? 'on' : '') + '"' + (cur === h ? ' aria-current="page"' : '') + (fab ? ' aria-label="' + l + '"' : '') + '><span class="i">' + i + '</span>' + (fab ? '' : l) + '</a>').join('');
+    nav.className = 'nav' + (items.length === 2 ? ' two' : '');
   }
 
   /* ---------- router ---------- */
@@ -233,7 +260,7 @@
     login: viewLogin, dashboard: viewDashboard, accounts: viewAccounts, ledger: viewLedger,
     pay: viewPay, tx: viewTx, more: viewMore, users: viewUsers,
     member: viewMemberForm, profile: viewProfile, expenses: viewExpenses, cash: viewCash, reminders: viewReminders, backups: viewBackups,
-    report: viewReport, health: viewHealth, close: viewClose, scdue: viewScDue, setpin: viewSetPin, acct: viewAcct
+    report: viewReport, health: viewHealth, close: viewClose, scdue: viewScDue, setpin: viewSetPin, acct: viewAcct, dues: viewDues
   };
   function go(keepScroll) {
     const parts = (location.hash || '').replace(/^#\//, '').split('/');
@@ -280,12 +307,26 @@
 
   /* ---------- views ---------- */
   function viewLogin() {
-    $('#nav').classList.add('hidden'); $('#who').textContent = '';
-    view.innerHTML = '<div class="login card"><div class="logo"><img src="icon-192.png" alt=""><h2>At-Taqwa Somiti</h2><div class="muted">Log in with your ID and PIN</div></div>' +
-      '<form id="lf"><label>ID</label><input id="lid" autocomplete="username" placeholder="e.g. ATFS-0001" autocapitalize="characters" required>' +
-      '<label>PIN</label><input id="lpin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" required>' +
-      '<button class="btn" id="lbtn">Log in</button><div id="lerr" class="err"></div></form>' +
-      '<p class="muted">Forgot your PIN? Ask the Somiti admin to reset it.</p></div>';
+    renderChrome();
+    let tab = store.get('loginTab') === 'admin' ? 'admin' : 'member';
+    view.innerHTML = '<div class="lhead"><img src="logo-seal.svg" alt="" width="132" height="132"><h1>At-Taqwa Somiti</h1><p>Assalamu alaikum. Sign in to continue.</p></div>' +
+      '<form id="lf" class="lcard"><div class="seg"><button type="button" id="tm">Member</button><button type="button" id="ta">Admin</button></div>' +
+      '<label for="lid" id="lidl"></label><input id="lid" autocomplete="username" autocapitalize="characters" autocorrect="off" spellcheck="false" required>' +
+      '<label for="lpin">6-digit PIN</label><div class="pinw"><input id="lpin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" required><div class="pinc" aria-hidden="true">' + '<i></i>'.repeat(6) + '</div></div>' +
+      '<button class="btn" id="lbtn">Sign in</button><div id="lerr" class="err"></div><p class="muted" id="lhelp"></p></form>' +
+      '<p class="lfoot">Your PIN is private. The Somiti will never ask for it by phone or message.</p>';
+    const setTab = (t) => {
+      tab = t; store.set('loginTab', t);
+      $('#tm').classList.toggle('on', t === 'member'); $('#ta').classList.toggle('on', t === 'admin');
+      $('#tm').setAttribute('aria-pressed', t === 'member'); $('#ta').setAttribute('aria-pressed', t === 'admin');
+      $('#lidl').textContent = t === 'admin' ? 'Admin ID' : 'Member ID';
+      $('#lid').placeholder = t === 'admin' ? 'ADMIN-00' : 'ATFS-0000';
+      $('#lhelp').textContent = t === 'admin' ? 'Forgot your PIN? Another admin can reset it.' : 'Forgot your PIN? Ask the admin to reset it.';
+    };
+    $('#tm').onclick = () => setTab('member'); $('#ta').onclick = () => setTab('admin'); setTab(tab);
+    const cells = view.querySelectorAll('.pinc i');
+    const paintPin = () => { const p = $('#lpin'); const v = p.value.replace(/\D/g, '').slice(0, 6); if (v !== p.value) p.value = v; cells.forEach((c, i) => { c.className = (i < v.length ? 'f' : '') + (i === Math.min(v.length, 5) ? ' cur' : ''); }); };
+    $('#lpin').oninput = paintPin; paintPin();
     $('#lf').onsubmit = async (e) => {
       e.preventDefault();
       const b = $('#lbtn'); b.disabled = true; b.textContent = 'Checking…'; $('#lerr').textContent = '';
@@ -293,18 +334,19 @@
         const r = await api('login', { userId: $('#lid').value.trim(), pin: $('#lpin').value.trim() });
         state.token = r.token; state.user = r.user; store.set('token', r.token); store.set('user', r.user);
         location.hash = isStaff() ? '#/dashboard' : '#/accounts';
-      } catch (err) { $('#lerr').textContent = err.message; b.disabled = false; b.textContent = 'Log in'; }
+      } catch (err) { $('#lerr').textContent = err.message; b.disabled = false; b.textContent = 'Sign in'; $('#lpin').value = ''; paintPin(); }
     };
   }
 
   /* First login (or after a PIN reset): the user must choose a PIN only they know. */
   function viewSetPin() {
     if (!state.user || !state.user.mustChangePin) { location.hash = isStaff() ? '#/dashboard' : '#/accounts'; return; }
-    view.innerHTML = '<div class="login card"><h2>Set your own PIN</h2><div class="muted">The PIN you were given is only for the first login. Choose a new 6-digit PIN that only you know.</div>' +
-      '<form id="sf"><label for="so">PIN you were given</label><input id="so" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" required>' +
+    view.innerHTML = '<div class="lhead"><h1>Set your own PIN</h1><p>The PIN you were given is only for the first login.<br>Choose a new 6-digit PIN that only you know.</p></div>' +
+      '<div class="lcard"><form id="sf"><label for="so" style="margin-top:4px">PIN you were given</label><input id="so" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" required>' +
       '<label for="sn">New PIN (6 digits)</label><input id="sn" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" required>' +
       '<label for="sn2">New PIN again</label><input id="sn2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" required>' +
-      '<button class="btn" id="sb">Save PIN</button><div id="serr" class="err"></div></form><button class="btn sec" id="slo">Log out</button></div>';
+      '<button class="btn" id="sb">Save PIN</button><div id="serr" class="err"></div></form><button class="btn sec" id="slo">Log out</button></div>' +
+      '<p class="lfoot">Signed in as ' + esc(state.user.id) + '</p>';
     $('#slo').onclick = () => logout();
     $('#sf').onsubmit = async (e) => {
       e.preventDefault(); const b = $('#sb'); $('#serr').textContent = '';
@@ -319,6 +361,7 @@
     };
   }
 
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   async function viewDashboard() {
     busy();
     try {
@@ -327,20 +370,22 @@
         const ok = /^ok$/i.test(i.value);
         return '<div class="kv"><span class="l">' + esc(i.label.replace(/\s*\((type here|calculated|liability|income)[^)]*\)/i, '')) + '</span><span class="v">' + (ok ? '<span class="chip ok">OK</span>' : esc(i.value)) + '</span></div>';
       }).join('') + '</div>';
-      const due = d.members.filter((m) => /due/i.test(m.status));
+      const due = d.members.filter((m) => /due/i.test(m.status)).sort((a, b) => dueN(b.status) - dueN(a.status));
       const all = []; d.left.concat(d.right).forEach((s) => s.items.forEach((i) => all.push(i)));
       const val = (re) => { const i = all.find((x) => re.test(x.label)); return i ? i.value : null; };
-      const tile = (label, v, sub, href) => v === null || v === '' ? '' : '<' + (href ? 'a href="' + href + '"' : 'div') + ' class="stat tile"><div class="l">' + esc(label) + '</div><div class="v">' + esc(v) + '</div>' + (sub ? '<div class="s">' + esc(sub) + '</div>' : '') + '</' + (href ? 'a' : 'div') + '>';
-      const tk2 = (v) => v === null ? null : v + ' Tk';
-      const totalDue = val(/^total due/i);
-      view.innerHTML = '<h2>Dashboard</h2><div class="grid tiles">' +
-        tile('Total balance', tk2(val(/^total balance/i)), 'both funds') +
-        tile('Received this month', tk2(val(/^received this month/i)), val(/^paid for this month/i) ? val(/^paid for this month/i) + ' of members paid' : '') +
-        tile('Members due', String(due.length), totalDue ? totalDue + ' Tk to collect' : '', '#duelist') +
-        tile('Cash in hand', tk2(val(/^cash in hand/i)), isStaff() ? 'tap for cash book' : '', '#/cash') + '</div>' +
-        '<h3 id="duelist">Members with dues (' + due.length + ')</h3><div class="card list">' +
-        (due.length ? due.map((m) => '<div class="item" data-mid="' + esc(m.mid) + '"><div><div class="t">' + esc(m.name) + '</div><div class="s">' + esc(m.mid) + ' · paid up to ' + esc(m.paidUpTo) + '</div></div><div class="row">' + statusChip(m.status) + (can('payments') ? '<a class="btn sm" href="#/pay/' + esc(m.mid) + '" data-stop>Collect</a>' : '') + '</div></div>').join('') : '<div class="muted">Nobody is due 🎉</div>') + '</div>' + d.left.map(sec).join('') + d.right.map(sec).join('');
-      const dl = view.querySelector('a[href="#duelist"]'); if (dl) dl.onclick = (ev) => { ev.preventDefault(); $('#duelist').scrollIntoView({ behavior: 'smooth' }); };
+      const now = new Date();
+      const pct = val(/^paid for this month/i), totalDue = val(/^total due/i), cash = val(/^cash in hand/i), recv = val(/^received this month/i);
+      const pctN = Math.max(0, Math.min(100, parseFloat(pct) || 0));
+      const SHOW = 5;
+      view.innerHTML = '<div class="hrow"><h2>Dashboard</h2><span class="sub">' + MONTHS[now.getMonth()] + ' ' + now.getFullYear() + '</span></div>' +
+        '<div class="hero"><div class="l">Total balance · both funds</div><div class="big">' + amt(val(/^total balance/i)) + '</div>' +
+        '<div class="foot"><div>Cash in hand<b>' + (cash === null ? '-' : esc(cash) + ' Tk') + '</b></div><a href="#/cash">Cash book →</a></div></div>' +
+        '<div class="grid tiles"><div class="stat tile"><div class="l">Received this month</div><div class="v">' + (recv === null ? '-' : esc(recv) + ' Tk') + '</div>' +
+        (pct ? '<div class="bar" role="img" aria-label="' + esc(pct) + ' of members paid"><i style="width:' + pctN + '%"></i></div><div class="s">' + esc(pct) + ' of members paid</div>' : '') + '</div>' +
+        '<a class="stat tile" href="#/accounts/due"><div class="l">Members due</div><div class="v' + (due.length ? ' red' : '') + '">' + due.length + '</div>' + (totalDue ? '<div class="s">' + esc(totalDue) + ' Tk to collect</div>' : '') + '</a></div>' +
+        '<div class="sech" id="duelist"><b>Members with dues</b>' + (due.length > SHOW ? '<a href="#/accounts/due">See all ' + due.length + '</a>' : '') + '</div><div class="card list">' +
+        (due.length ? due.slice(0, SHOW).map((m) => '<div class="item" data-mid="' + esc(m.mid) + '"><div><div class="t">' + esc(m.name) + '</div><div class="s">' + esc(m.mid) + ' · up to ' + esc(mlab(m.paidUpTo)) + '</div></div><div class="row">' + statusChip(m.status) + (can('payments') ? '<a class="btn sm sec" href="#/pay/' + esc(m.mid) + '" data-stop>Collect</a>' : '') + '</div></div>').join('') : '<div class="muted" style="padding:14px 0">Nobody is due.</div>') + '</div>' +
+        '<details class="more"><summary>All figures</summary>' + d.left.map(sec).join('') + d.right.map(sec).join('') + '</details>';
       view.querySelectorAll('[data-mid]').forEach((el) => el.onclick = (ev) => { if (ev.target.closest('[data-stop]')) return; location.hash = '#/ledger/' + el.dataset.mid; });
     } catch (e) { fail(e); }
   }
@@ -350,29 +395,68 @@
     return state.accounts;
   }
 
-  async function viewAccounts() {
+  async function viewAccounts(args) {
     busy();
     try {
       const list = await loadAccounts(true);
       if (!isStaff()) {
         const total = list.reduce((s, a) => s + Number(String(a.totalDeposit).replace(/[^0-9.]/g, '') || 0), 0);
-        view.innerHTML = '<h2>My Accounts</h2>' +
-          (list.length > 1 ? '<div class="card"><div class="muted">Total deposit, all accounts</div><div class="total">' + tk(total) + ' Tk</div></div>' : '') +
-          list.map((a) => '<div class="card item" data-mid="' + esc(a.mid) + '" style="cursor:pointer"><div class="row" style="justify-content:space-between"><div><div class="t">' + esc(a.name) + '</div><div class="s">' + esc(a.mid) + '</div></div>' + statusChip(a.status) + '</div>' +
-            '<div class="grid" style="margin-top:10px"><div><div class="muted">Total deposit</div><b>' + esc(a.totalDeposit) + ' Tk</b></div><div><div class="muted">Paid up to</div><b>' + esc(a.paidUpTo) + '</b></div></div></div>').join('') +
+        const need = list.filter((a) => dueN(a.status)).length;
+        const first = String(state.user.name || '').trim().split(/\s+/)[0];
+        view.innerHTML = '<div class="hello">Assalamu alaikum' + (first ? ', ' + esc(first) : '') + '</div><h2>My Accounts</h2>' +
+          (list.length ? '<div class="hero"><div class="l">Total deposit · ' + list.length + ' account' + (list.length > 1 ? 's' : '') + '</div><div class="big">' + tk(total) + '<span class="tk">Tk</span></div>' +
+            '<div class="foot"><span class="note">' + (need ? need + ' account' + (need > 1 ? 's need' : ' needs') + ' attention' : (list.length > 1 ? 'All accounts are up to date' : 'Your account is up to date')) + '</span></div></div>' : '') +
+          list.map((a) => { const d = dueN(a.status); return '<div class="card acard" data-mid="' + esc(a.mid) + '"><div class="hd"><span class="av' + (d ? ' gold' : '') + '" aria-hidden="true">' + esc(initials(a.name)) + '</span><div><div class="t" style="font-weight:700">' + esc(a.name) + '</div><div class="muted" style="font-size:12px">' + esc(a.mid) + '</div></div>' + statusChip(a.status, true) + '</div>' +
+            '<div class="two"><div><div class="l">Total deposit</div><b>' + esc(a.totalDeposit) + ' Tk</b></div><div><div class="l">Paid up to</div><b' + (d ? ' class="red"' : '') + '>' + esc(mlab(a.paidUpTo)) + '</b></div></div>' +
+            (d ? '<a class="btn" href="#/dues/' + esc(a.mid) + '" data-stop>View dues</a>' : '') + '</div>'; }).join('') +
           (list.length ? '' : '<div class="card muted">No accounts linked to your login yet.</div>');
-      } else {
-        view.innerHTML = '<div class="row" style="justify-content:space-between"><h2>Accounts (' + list.length + ')</h2>' + (state.user.role === 'admin' ? '<a class="btn sm" href="#/member">+ Add member</a>' : '') + '</div><input class="search" id="q" placeholder="Search name or ID"><div class="card list" id="al"></div>';
-        const draw = () => {
-          const q = $('#q').value.toLowerCase();
-          $('#al').innerHTML = list.filter((a) => !q || (a.name + ' ' + a.mid).toLowerCase().indexOf(q) >= 0).map((a) =>
-            '<div class="item" data-mid="' + esc(a.mid) + '"><div><div class="t">' + esc(a.name) + (a.inactive ? ' <span class="chip due">Inactive</span>' : '') + (a.scOwed ? ' <span class="chip due">SC due ' + tk(a.scOwed) + '</span>' : '') + '</div><div class="s">' + esc(a.mid) + ' · ' + esc(a.totalDeposit) + ' Tk · up to ' + esc(a.paidUpTo) + (a.holder && a.holder !== a.mid ? ' · under ' + esc(a.holder) : '') + '</div></div>' + statusChip(a.status) + '</div>').join('') +
-            '<div class="item" data-mid="ATFS-0000"><div><div class="t">🕌 Mosjid Fund</div><div class="s">ATFS-0000 · donations</div></div><span class="chip">Fund</span></div>';
-          $('#al').querySelectorAll('[data-mid]').forEach((el) => el.onclick = () => location.hash = '#/ledger/' + el.dataset.mid);
-        };
-        $('#q').oninput = draw; draw();
+        view.querySelectorAll('.acard[data-mid]').forEach((el) => el.onclick = (ev) => { if (ev.target.closest('[data-stop]')) return; location.hash = '#/ledger/' + el.dataset.mid; });
+        return;
       }
-      view.querySelectorAll('.card.item[data-mid]').forEach((el) => el.onclick = () => location.hash = '#/ledger/' + el.dataset.mid);
+      let f = ['due', 'adv', 'paid', 'inactive'].indexOf(args && args[0]) >= 0 ? args[0] : 'all';
+      const is = { all: () => true, due: (a) => dueN(a.status) > 0, adv: (a) => /adv/i.test(a.status), paid: (a) => !dueN(a.status) && !/adv/i.test(a.status), inactive: (a) => !!a.inactive };
+      const cnt = (k) => list.filter(is[k]).length;
+      const F = [['all', 'All', list.length], ['adv', 'Advance', 0], ['paid', 'Paid', 0], ['due', 'Due', cnt('due')], ['inactive', 'Inactive', 0]];
+      view.innerHTML = '<div class="hrow c"><h2>Accounts <small>' + list.length + ' member' + (list.length === 1 ? '' : 's') + '</small></h2>' + (state.user.role === 'admin' ? '<a class="btn sm" href="#/member">+ Add</a>' : '') + '</div>' +
+        '<input class="search" id="q" type="search" placeholder="Search name or ID" aria-label="Search name or ID" autocomplete="off">' +
+        '<div class="fch" id="fc">' + F.map(([k, l, n]) => '<button type="button" data-f="' + k + '">' + l + (n ? '<span>' + n + '</span>' : '') + '</button>').join('') + '</div><div class="card list" id="al"></div>';
+      const draw = () => {
+        const q = $('#q').value.trim().toLowerCase();
+        $('#fc').querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.f === f); b.setAttribute('aria-pressed', b.dataset.f === f); });
+        const rows = list.filter((a) => is[f](a) && (!q || (a.name + ' ' + a.mid).toLowerCase().indexOf(q) >= 0));
+        $('#al').innerHTML = rows.map((a) =>
+          '<div class="item' + (a.inactive ? ' off' : '') + '" data-mid="' + esc(a.mid) + '"><div><div class="t">' + esc(a.name) + (a.inactive ? ' <span class="chip xs">Inactive</span>' : '') + (a.scOwed ? ' <span class="chip xs due">SC due ' + tk(a.scOwed) + '</span>' : '') + '</div><div class="s">' + esc(a.mid) + ' · ' + esc(a.totalDeposit) + ' Tk · to ' + esc(mlab(a.paidUpTo)) + (a.holder && a.holder !== a.mid ? ' · under ' + esc(a.holder) : '') + '</div></div>' + statusChip(a.status) + '</div>').join('') +
+          (f === 'all' && (!q || 'masjid mosjid fund atfs-0000'.indexOf(q) >= 0) ? '<div class="item" data-mid="ATFS-0000"><div><div class="t">Masjid fund</div><div class="s">ATFS-0000 · donations</div></div><span class="chip">Fund</span></div>' : '') ||
+          '<div class="muted" style="padding:16px 0">No account found</div>';
+        $('#al').querySelectorAll('[data-mid]').forEach((el) => el.onclick = () => location.hash = '#/ledger/' + el.dataset.mid);
+      };
+      $('#fc').querySelectorAll('button').forEach((b) => b.onclick = () => { f = b.dataset.f; draw(); });
+      $('#q').oninput = draw; draw();
+    } catch (e) { fail(e); }
+  }
+
+  /* One account's unpaid months, for the member (and staff). */
+  async function viewDues(args) {
+    busy();
+    try {
+      const list = await loadAccounts();
+      const a = list.find((x) => x.mid === args[0]);
+      if (!a) { location.hash = '#/accounts'; return; }
+      const n = dueN(a.status);
+      const num = (v) => Number(String(v).replace(/[^0-9.]/g, '') || 0);
+      const rate = Number(a.rate) || (num(a.monthsPaid) ? num(a.totalDeposit) / num(a.monthsPaid) : 0);
+      const ks = []; if (typeof a.nextKey === 'number') for (let i = 0; i < n; i++) ks.push(a.nextKey + i);
+      const lab = (k) => MON[k % 12] + ' ' + Math.floor(k / 12);
+      view.innerHTML = '<a class="back" href="#/accounts"><i>' + IC.back + '</i>Dues</a>' +
+        '<h2 style="font-size:22px;margin-bottom:2px">' + esc(a.name) + '</h2><div class="sub" style="margin-bottom:14px">' + esc(a.mid) + ' · Paid up to ' + esc(mlab(a.paidUpTo)) + '</div>' +
+        (n ? '<div class="card">' + (rate ? '<div class="muted">Amount due</div><div class="total" style="font-size:34px;color:var(--red)">' + tk(n * rate) + '<span class="tk" style="color:var(--red)">Tk</span></div>' : '') +
+          '<div class="two" style="' + (rate ? 'border-top:1px solid var(--line);margin-top:10px;padding-top:12px' : '') + '"><div><div class="l">Months due</div><b>' + n + '</b></div>' + (rate ? '<div><div class="l">Monthly deposit</div><b>' + tk(rate) + ' Tk</b></div>' : '') + '</div>' +
+          (a.scOwed ? '<div class="kv" style="border-top:1px solid var(--line);margin-top:12px;padding-bottom:0"><span class="l">Service charge due</span><span class="v" style="color:var(--red)">' + tk(a.scOwed) + ' Tk</span></div>' : '') + '</div>' +
+          (ks.length ? '<div class="sech"><b>Unpaid months</b><span class="sub">' + lab(ks[0]) + (ks.length > 1 ? ' – ' + lab(ks[ks.length - 1]) : '') + '</span></div><div class="months">' + ks.map((k) => '<div>' + MON[k % 12] + '<small>' + Math.floor(k / 12) + '</small></div>').join('') + '</div>' : '')
+          : '<div class="card"><b>Nothing is due</b><div class="muted">This account is paid up to ' + esc(mlab(a.paidUpTo)) + '.</div></div>') +
+        (isStaff() ? (can('payments') && n ? '<a class="btn" href="#/pay/' + esc(a.mid) + '">Collect payment</a>' : '')
+          : '<div class="infon">' + IC.info + '<span>Pay your collector in cash or by bKash. Your account updates once the admin records it.</span></div>') +
+        '<a class="btn sec" href="#/ledger/' + esc(a.mid) + '">Payment history</a>';
     } catch (e) { fail(e); }
   }
 
@@ -383,7 +467,7 @@
       const L = await api('ledger', { mid });
       const s = L.summary || {};
       const total = L.entries.reduce((t, e) => t + e.deposit, 0);
-      view.innerHTML = '<a href="#/accounts" class="muted">← Accounts</a><h2>' + esc(L.name) + '</h2>' +
+      view.innerHTML = '<a class="back" href="#/accounts"><i>' + IC.back + '</i>' + (isStaff() ? 'Accounts' : 'My Accounts') + '</a><h2 style="font-size:22px">' + esc(L.name) + '</h2>' +
         '<div class="card"><div class="kv"><span class="l">Member ID</span><span class="v">' + esc(L.mid) + '</span></div>' +
         (L.phone ? '<div class="kv"><span class="l">Mobile</span><span class="v">' + esc(L.phone) + '</span></div>' : '') +
         (s.mid ? '<div class="kv"><span class="l">Months paid</span><span class="v">' + esc(s.monthsPaid) + '</span></div>' +
@@ -393,11 +477,11 @@
           '<div class="kv"><span class="l">Status</span><span class="v">' + statusChip(s.status) + '</span></div>' +
           (L.scOwed ? '<div class="kv"><span class="l">Service charge due</span><span class="v" style="color:var(--red)">' + tk(L.scOwed) + ' Tk</span></div>' : '')
           : '<div class="kv"><span class="l">Total received</span><span class="v">' + tk(total) + ' Tk</span></div>') +
-        '</div>' + (can('payments') && s.mid && L.mid !== 'ATFS-0000' ? '<a class="btn" href="#/pay/' + esc(L.mid) + '">Collect payment</a>' : '') +
+        '</div>' + (can('payments') && s.mid && L.mid !== 'ATFS-0000' ? '<a class="btn" href="#/pay/' + esc(L.mid) + '">Collect payment</a>' : '') + (!isStaff() && dueN(s.status) ? '<a class="btn" href="#/dues/' + esc(L.mid) + '">View dues</a>' : '') +
         '<div class="acts"><button class="btn sm sec" id="pdf">Statement PDF</button>' +
         (L.mid !== 'ATFS-0000' ? '<a class="btn sm sec" href="#/profile/' + esc(L.mid) + '">Profile</a>' : '') +
         (L.scOwed && can('payments') ? '<a class="btn sm sec" href="#/scdue/' + esc(L.mid) + '">Collect SC ' + tk(L.scOwed) + ' Tk</a>' : '') + '</div>' +
-        (L.donations && L.donations.length ? '<h3>Mosjid Fund donations (' + tk(L.donations.reduce((t, d) => t + d.amount, 0)) + ' Tk)</h3><div class="card">' + L.donations.map((d) => '<div class="ent"><div><b>' + esc(d.date) + '</b><div class="muted">' + esc(d.receipt) + '</div></div><div class="amt">' + tk(d.amount) + '</div></div>').join('') + '</div>' : '') +
+        (L.donations && L.donations.length ? '<h3>Masjid fund donations (' + tk(L.donations.reduce((t, d) => t + d.amount, 0)) + ' Tk)</h3><div class="card">' + L.donations.map((d) => '<div class="ent"><div><b>' + esc(d.date) + '</b><div class="muted">' + esc(d.receipt) + '</div></div><div class="amt">' + tk(d.amount) + '</div></div>').join('') + '</div>' : '') +
         '<h3>History (' + L.entries.length + ')</h3><div class="card">' +
         (L.entries.map((e, i) => '<div class="ent"><div><b>' + esc(e.forMonth) + '</b><div class="muted">Paid ' + esc(e.date) + (e.receipt ? ' · ' + esc(e.receipt) : '') + (e.remarks ? ' · ' + esc(e.remarks) : '') + '</div>' +
           '<div class="row" style="margin-top:4px;gap:6px">' + (e.receipt ? '<button class="btn sm sec" data-share="' + i + '">Receipt</button>' : '') + (state.user.role === 'admin' ? '<button class="btn sm sec" data-void="' + i + '" aria-label="More actions for ' + esc(e.forMonth) + '">⋯</button>' : '') + '</div></div>' +
@@ -451,17 +535,17 @@
     const cols = [[60, 'Deposit Date'], [250, 'For Month'], [430, 'Deposit'], [570, 'Service Charge'], [760, 'Receipt'], [960, 'Remarks']];
     let c, g, y, page = 0;
     const flush = () => { if (page) doc.addPage(); doc.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 595.28, 841.89); page++; };
-    const head = () => { g.fillStyle = '#0f5b46'; g.fillRect(50, y, W - 100, 44); g.fillStyle = '#fff'; g.font = 'bold 22px ' + F; cols.forEach(([x, t]) => g.fillText(t, x, y + 30)); y += 44; };
+    const head = () => { g.fillStyle = '#24513f'; g.fillRect(50, y, W - 100, 44); g.fillStyle = '#fff'; g.font = 'bold 22px ' + F; cols.forEach(([x, t]) => g.fillText(t, x, y + 30)); y += 44; };
     const start = () => { c = document.createElement('canvas'); c.width = W; c.height = H; g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); y = 70; };
     start();
-    g.fillStyle = '#1d2421'; g.font = 'bold 40px ' + F; g.fillText('At-Taqwa Somiti', 60, y + 20); g.font = '26px ' + F; g.fillText('Member Statement', 60, y + 60); y += 110;
+    g.fillStyle = '#17211c'; g.font = 'bold 40px ' + F; g.fillText('At-Taqwa Somiti', 60, y + 20); g.font = '26px ' + F; g.fillText('Member Statement', 60, y + 60); y += 110;
     [['Member ID', L.mid], ['Name', L.name], ['Months paid', s.monthsPaid], ['Total deposit (Tk)', s.totalDeposit], ['Service charge (Tk)', s.serviceCharge], ['Paid up to', s.paidUpTo], ['Status', s.status], ['Printed', new Date().toDateString()]]
-      .forEach(([k, v]) => { if (v) { g.font = '22px ' + F; g.fillStyle = '#68736e'; g.fillText(k + ':', 60, y); g.fillStyle = '#1d2421'; g.fillText(String(v), 330, y); y += 34; } });
+      .forEach(([k, v]) => { if (v) { g.font = '22px ' + F; g.fillStyle = '#6c766f'; g.fillText(k + ':', 60, y); g.fillStyle = '#17211c'; g.fillText(String(v), 330, y); y += 34; } });
     y += 16; head();
     L.entries.forEach((e, i) => {
       if (y > H - 90) { flush(); start(); head(); }
       if (i % 2) { g.fillStyle = '#f3f6f4'; g.fillRect(50, y, W - 100, 38); }
-      g.fillStyle = '#1d2421'; g.font = '20px ' + F;
+      g.fillStyle = '#17211c'; g.font = '20px ' + F;
       [e.date, e.forMonth, tk(e.deposit), tk(e.sc), e.receipt || '', String(e.remarks || '').slice(0, 26)].forEach((t, j) => g.fillText(String(t), cols[j][0], y + 26));
       y += 38;
     });
@@ -478,28 +562,31 @@
     const pre = mode === 'member' && args[0] ? args[0] : '';
     const lastCb = store.get('lastCb') || '', lastAcct = store.get('lastAcct') || '';
     const opts = (sel) => list.map((a) => '<option value="' + esc(a.mid) + '"' + (a.mid === sel ? ' selected' : '') + '>' + esc(a.mid + ' · ' + a.name) + '</option>').join('');
-    const common = '<label for="dd">Deposit date</label><input id="dd" type="date" value="' + today() + '">' +
-      '<label for="cb">Collected by</label><input id="cb" list="cbl" value="' + esc(lastCb) + '" placeholder="Who received the money" autocomplete="off"><datalist id="cbl">' + (init.collectors || []).map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
-      '<label for="acct">Received into</label><select id="acct">' + moneyOpts(money, lastAcct) + '</select>';
-    view.innerHTML = '<h2>New Payment</h2><div class="tabs"><button type="button" class="' + (mode === 'member' ? 'on' : '') + '" id="tmem">Member deposit</button><button type="button" class="' + (mode === 'mosjid' ? 'on' : '') + '" id="tmos">🕌 Mosjid Fund</button></div>' +
-      '<div class="card">' + (mode === 'member'
-        ? '<label for="midbtn">Member</label><button type="button" class="pick" id="midbtn">Choose member…</button><input type="hidden" id="mid" value="' + esc(list.some((a) => a.mid === pre) ? pre : '') + '">' +
+    const acct0 = money.indexOf(lastAcct) >= 0 ? lastAcct : money[0];
+    const common = '<div class="two"><div><label for="dd">Date</label><input id="dd" type="date" value="' + today() + '"></div>' +
+      '<div><label for="cb">Collected by</label><input id="cb" list="cbl" value="' + esc(lastCb) + '" placeholder="Name" autocomplete="off"><datalist id="cbl">' + (init.collectors || []).map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist></div></div>' +
+      '<label id="acctl">Received into</label><div class="opts" id="acctb" role="group" aria-labelledby="acctl">' + money.map((a) => '<button type="button" data-a="' + esc(a) + '">' + esc(a) + '</button>').join('') + '</div><select id="acct" class="hidden" aria-hidden="true" tabindex="-1">' + moneyOpts(money, acct0) + '</select>';
+    view.innerHTML = '<h2>New payment</h2><div class="tabs"><button type="button" class="' + (mode === 'member' ? 'on' : '') + '" id="tmem">' + IC.userPlus + 'Member deposit</button><button type="button" class="' + (mode === 'mosjid' ? 'on' : '') + '" id="tmos">' + IC.home + 'Masjid fund</button></div>' +
+      '<div class="card" id="payc">' + (mode === 'member'
+        ? '<button type="button" class="pick" id="midbtn" aria-label="Choose member">Choose member…</button><input type="hidden" id="mid" value="' + esc(list.some((a) => a.mid === pre) ? pre : '') + '">' +
           '<div id="minfo"></div>' +
-          '<label for="cnt">Number of months</label><div class="stepper"><button type="button" id="minus" aria-label="One month less">−</button><input id="cnt" type="number" min="1" max="60" value="1" inputmode="numeric"><button type="button" id="plus" aria-label="One month more">+</button></div>' +
+          '<div class="lrow"><label for="cnt">Months</label><span id="cov"></span></div><div class="stepper"><button type="button" id="minus" aria-label="One month less">−</button><input id="cnt" type="number" min="1" max="60" value="1" inputmode="numeric"><button type="button" id="plus" aria-label="One month more">+</button></div>' +
           '<label class="check"><input type="checkbox" id="scnow" checked> Service charge paid now</label>' +
           '<label class="check" id="oldwrap" style="display:none"><input type="checkbox" id="oldsc"> <span id="oldtxt"></span></label>' +
           common + '<details class="more"><summary>Add a remark</summary><label for="rm">Remarks</label><input id="rm" autocomplete="off"></details>'
-        : '<label>Donors</label><div id="donors"></div><button type="button" class="btn sm sec" id="addd" style="margin-top:8px">+ Add donor</button>' + common) +
-      '</div><div id="perr" class="err" role="alert"></div><div style="height:96px"></div>' +
+        : '<label style="margin-top:0">Donors</label><div id="donors"></div><button type="button" class="btn sm sec" id="addd" style="margin-top:8px">+ Add donor</button>' + common) +
+      '</div><div id="perr" class="err" role="alert"></div><div style="height:130px"></div>' +
       '<div class="paybar"><div class="pb-l"><div class="muted" id="bsub">' + (mode === 'member' ? 'Choose a member' : 'Add a donor') + '</div><div class="total" id="btot">0 Tk</div></div><button type="button" class="btn" id="go" disabled>Save</button></div>';
     $('#tmem').onclick = () => { if (mode !== 'member') location.hash = '#/pay'; };
     $('#tmos').onclick = () => { if (mode !== 'mosjid') location.hash = '#/pay/mosjid'; };
+    const paintAcct = () => $('#acctb').querySelectorAll('button').forEach((b) => { const on = b.dataset.a === $('#acct').value; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    $('#acctb').querySelectorAll('button').forEach((b) => b.onclick = () => { $('#acct').value = b.dataset.a; paintAcct(); }); paintAcct();
     const remember = () => { store.set('lastCb', $('#cb').value.trim()); store.set('lastAcct', $('#acct').value); };
     const again = (m) => { if (location.hash === (m === 'mosjid' ? '#/pay/mosjid' : '#/pay')) viewPay(m === 'mosjid' ? ['mosjid'] : []); else location.hash = m === 'mosjid' ? '#/pay/mosjid' : '#/pay'; };
 
     if (mode === 'mosjid') {
       const rows = () => Array.from(document.querySelectorAll('#donors .row')).map((d) => ({ mid: d.querySelector('.dmid').value, name: d.querySelector('.dmid').value ? '' : d.querySelector('.dname').value.trim(), amount: Number(d.querySelector('.damt').value || 0) })).filter((x) => x.amount > 0);
-      const sum = () => { const r = rows(); const t = r.reduce((x, y) => x + y.amount, 0); $('#btot').textContent = tk(t) + ' Tk'; $('#bsub').textContent = r.length ? r.length + ' donor' + (r.length > 1 ? 's' : '') + ' · Mosjid Fund' : 'Add a donor'; $('#go').disabled = !t; };
+      const sum = () => { const r = rows(); const t = r.reduce((x, y) => x + y.amount, 0); $('#btot').textContent = tk(t) + ' Tk'; $('#bsub').textContent = r.length ? 'Masjid fund · ' + r.length + ' donor' + (r.length > 1 ? 's' : '') : 'Add a donor'; $('#go').disabled = !t; };
       const donorRow = () => {
         const d = document.createElement('div'); d.className = 'row'; d.style.marginTop = '8px'; d.style.flexWrap = 'wrap';
         d.innerHTML = '<select class="dmid" style="flex:1 1 100%" aria-label="Donor"><option value="">Other (type name)</option>' + opts('') + '</select><input class="dname" placeholder="Name" aria-label="Donor name" style="flex:2" autocomplete="off"><input class="damt" type="number" inputmode="numeric" placeholder="Tk" aria-label="Amount in Taka" style="flex:1"><button type="button" class="btn sm sec drm" aria-label="Remove donor">✕</button>';
@@ -513,20 +600,20 @@
         const b = $('#go'); $('#perr').textContent = '';
         const donors = rows(); const total = donors.reduce((t, x) => t + x.amount, 0);
         if (!donors.length) return;
-        const yes = await sheet({ title: 'Save this donation?', html: '<div class="preview">' + donors.map((d) => kvRow(d.mid || d.name || '(no name)', tk(d.amount))).join('') + kvRow('Total to Mosjid Fund', '<span class="total">' + tk(total) + ' Tk</span>', true) + '</div>', ok: 'Save ' + tk(total) + ' Tk' });
+        const yes = await sheet({ title: 'Save this donation?', html: '<div class="preview">' + donors.map((d) => kvRow(d.mid || d.name || '(no name)', tk(d.amount))).join('') + kvRow('Total to Masjid fund', '<span class="total">' + tk(total) + ' Tk</span>', true) + '</div>', ok: 'Save ' + tk(total) + ' Tk' });
         if (!yes) return;
         b.disabled = true; b.textContent = 'Saving…';
         try {
           remember();
           const r = await api('addMosjid', { donors, depositDate: $('#dd').value, collectedBy: $('#cb').value, account: $('#acct').value, deferSms: true });
           const dateTxt = $('#dd').value;
-          view.innerHTML = '<div class="card"><h2>✅ Saved</h2>' + kvRow('Receipt', r.receipt) + kvRow('Total', tk(r.amount) + ' Tk') + kvRow('Donors', r.donors) +
+          view.innerHTML = '<div class="card"><h2>Saved</h2>' + kvRow('Receipt', r.receipt) + kvRow('Total', tk(r.amount) + ' Tk') + kvRow('Donors', r.donors) +
             (r.smsPending ? '<div class="kv"><span class="l">SMS to ' + r.smsCount + ' member donor' + (r.smsCount > 1 ? 's' : '') + '</span><span class="v muted" id="smsst">sending…</span></div>' : '') +
             (r.wa || []).map((w) => '<a class="btn" style="background:#25D366" href="' + esc(w.link) + '" target="_blank" rel="noopener">Send on WhatsApp to ' + esc(w.name) + '</a>').join('') +
             '<button class="btn sec" id="shr">Share receipt image</button><button class="btn" id="newp">New entry</button></div>';
           if (r.smsPending) apiLive('sendQueued', { key: r.receipt }).then((q) => { const el = $('#smsst'); if (el) { el.textContent = q.sms === 'sent' ? 'sent ✓' : q.sms; if (q.sms !== 'sent') el.style.color = 'var(--red)'; } })
             .catch(() => { const el = $('#smsst'); if (el) el.textContent = 'will be sent in a few minutes'; });
-          $('#shr').onclick = () => shareReceipt({ receipt: r.receipt, member: 'Mosjid Fund donation', forText: r.donors, date: dateTxt, amount: r.amount });
+          $('#shr').onclick = () => shareReceipt({ receipt: r.receipt, member: 'Masjid fund donation', forText: r.donors, date: dateTxt, amount: r.amount });
           $('#newp').onclick = () => again('mosjid');
         } catch (e) { $('#perr').textContent = e.message; toast(e.message, 6000); b.disabled = false; b.textContent = 'Save'; }
       };
@@ -543,18 +630,21 @@
     };
     const paint = () => {
       const c = calc(); $('#perr').textContent = '';
-      if (!c) { $('#bsub').textContent = 'Choose a member'; $('#btot').textContent = '0 Tk'; $('#go').disabled = true; return; }
-      $('#bsub').textContent = c.n === 1 ? c.months[0] : c.months[0] + ' → ' + c.months[c.n - 1] + ' (' + c.n + ' months)';
+      if (!c) { $('#bsub').textContent = 'Choose a member'; $('#btot').textContent = '0 Tk'; $('#go').disabled = true; $('#cov').textContent = ''; return; }
+      const ka = c.a.nextKey, kb = c.a.nextKey + c.n - 1;
+      $('#cov').textContent = 'Covers ' + (c.n === 1 ? MON[ka % 12] + ' ' + Math.floor(ka / 12) : MON[ka % 12] + (Math.floor(ka / 12) !== Math.floor(kb / 12) ? ' ' + Math.floor(ka / 12) : '') + ' – ' + MON[kb % 12] + ' ' + Math.floor(kb / 12));
+      $('#bsub').textContent = c.a.name + ' · ' + c.n + ' month' + (c.n > 1 ? 's' : '');
       $('#btot').textContent = tk(c.total) + ' Tk'; $('#go').disabled = false;
     };
     const showMember = () => {
       const a = list.find((x) => x.mid === $('#mid').value);
-      $('#midbtn').textContent = a ? a.mid + ' · ' + a.name : 'Choose member…'; $('#midbtn').classList.toggle('has', !!a);
+      $('#midbtn').innerHTML = a ? '<span class="av' + (dueN(a.status) ? ' gold' : '') + '" aria-hidden="true">' + esc(initials(a.name)) + '</span><span class="pt"><span class="t">' + esc(a.name) + '</span><span class="s">' + esc(a.mid) + ' · up to ' + esc(mlab(a.paidUpTo)) + '</span></span>' + statusChip(a.status) : 'Choose member…';
+      $('#midbtn').setAttribute('aria-label', a ? 'Member: ' + a.mid + ' ' + a.name + '. Tap to change' : 'Choose member'); $('#midbtn').classList.toggle('has', !!a);
       if (!a) { $('#minfo').innerHTML = ''; $('#oldwrap').style.display = 'none'; $('#oldsc').checked = false; paint(); return; }
       const due = (String(a.status).match(/^(\d+)\s*Due/i) || [])[1];
-      $('#minfo').innerHTML = '<div class="preview" style="margin-top:10px">' + kvRow('Paid up to', a.paidUpTo) + kvRow('Status', statusChip(a.status), true) +
+      $('#minfo').innerHTML = due || a.scOwed ? '<div class="preview" style="margin-top:10px">' +
         (due ? kvRow('Due amount', '<span style="color:var(--red)">' + tk(Number(due) * init.deposit) + ' Tk (' + due + ' months)</span>', true) : '') +
-        (a.scOwed ? kvRow('Service charge due', '<span style="color:var(--red)">' + tk(a.scOwed) + ' Tk (' + a.scMonths + ' months)</span>', true) : '') + '</div>';
+        (a.scOwed ? kvRow('Service charge due', '<span style="color:var(--red)">' + tk(a.scOwed) + ' Tk (' + a.scMonths + ' months)</span>', true) : '') + '</div>' : '';
       $('#cnt').value = due ? Math.min(60, Number(due)) : 1;
       $('#oldsc').checked = false;
       if (a.scOwed) { $('#oldwrap').style.display = ''; $('#oldtxt').textContent = 'Also collect old service charge due (' + tk(a.scOwed) + ' Tk)'; } else $('#oldwrap').style.display = 'none';
@@ -580,7 +670,7 @@
         remember();
         const r = await api('addPayment', { mid, count: c.n, expectFirst: c.months[0], depositDate: dateTxt, collectedBy: cbv, remarks: $('#rm').value, account: $('#acct').value, scPaid: c.scNow, collectOldSc: !!c.old, deferSms: true });
         state.accounts = null;
-        view.innerHTML = '<div class="card"><h2>✅ Saved</h2>' + kvRow('Receipt', r.receipt) + kvRow('Member', r.mid + ' · ' + r.name) + kvRow('Months', r.months.join(', ')) + kvRow('Total', tk(r.total) + ' Tk') +
+        view.innerHTML = '<div class="card"><h2>Saved</h2>' + kvRow('Receipt', r.receipt) + kvRow('Member', r.mid + ' · ' + r.name) + kvRow('Months', r.months.join(', ')) + kvRow('Total', tk(r.total) + ' Tk') +
           (r.oldSc ? kvRow('Incl. old service charge', tk(r.oldSc) + ' Tk') : '') +
           (r.scSkipped ? kvRow('Service charge', '<span style="color:var(--red)">not paid now: shows as due</span>', true) : '') +
           (r.smsPending ? '<div class="kv"><span class="l">SMS</span><span class="v muted" id="smsst">sending…</span></div>' : (r.sms && !r.waOnly ? kvRow('SMS', r.sms) : '')) +
@@ -598,36 +688,89 @@
     };
   }
 
-  async function viewTx() {
+  async function viewTx(args) {
     busy();
     try {
-      const t = await api('transactions', { limit: 100 });
-      view.innerHTML = '<h2>Recent activity</h2><div class="card">' + t.map((e, i) =>
-        '<div class="ent"><div><b>' + esc(e.name) + '</b> <span class="muted">' + esc(e.mid) + '</span><div class="muted">' + esc(e.date) + ' · for ' + esc(e.forMonth) + (e.receipt ? ' · ' + esc(e.receipt) : '') + (e.collectedBy ? ' · by ' + esc(e.collectedBy) : '') + (e.remarks ? ' · ' + esc(e.remarks) : '') + '</div>' +
-        (state.user.role === 'admin' ? '<button class="btn sm sec" data-void="' + i + '" style="margin-top:4px" aria-label="More actions">⋯</button>' : '') + '</div><div class="amt">' + tk(e.deposit) + '</div></div>').join('') + '</div>';
-      view.querySelectorAll('[data-void]').forEach((b) => b.onclick = () => {
-        const e = t[+b.dataset.void];
-        const what = (e.receipt ? 'Receipt ' + e.receipt : e.mid + ' ' + e.forMonth) + ' (' + e.name + ')';
-        rowMenu(what, [{ label: 'Open ledger', run: () => { location.hash = '#/ledger/' + e.mid; } }, { label: 'Void…', danger: true, run: () => voidFlow(e.receipt ? { tab: 'Receive', receipt: e.receipt } : { tab: 'Receive', row: e.row, mid: e.mid, forMonth: e.forMonth, deposit: e.deposit }, what, viewTx) }]);
+      const LIM = 300;
+      const t = await api('transactions', { limit: LIM });
+      const full = t.length && ('account' in t[0]); // older server: no account name, no voided entries
+      const mk = (s) => { const m = String(s || '').match(/^([A-Za-z]{3})[a-z]*-(\d{4})$/); return m ? Number(m[2]) * 12 + MON.indexOf(m[1]) : null; };
+      const groups = [], by = {};
+      t.forEach((e) => {
+        const k = e.receipt ? (e.voided ? 'v|' : 'r|') + e.receipt : 'row|' + (e.voided ? 'v' : '') + e.row + '|' + e.mid + '|' + e.forMonth;
+        let g = by[k]; if (!g) { g = by[k] = { rows: [], e }; groups.push(g); }
+        g.rows.push(e);
       });
+      if (t.filter((e) => !e.voided).length >= LIM) { for (let i = groups.length - 1; i >= 0; i--) if (!groups[i].e.voided) { groups.splice(i, 1); break; } } // the oldest receipt may be cut in half
+      groups.forEach((g) => {
+        const e = g.e; g.mos = e.mid === 'ATFS-0000'; g.voided = !!e.voided;
+        g.later = g.rows.some((r) => r.scLater); g.dep = g.rows.reduce((s, r) => s + Number(r.deposit || 0), 0); g.sc = g.rows.reduce((s, r) => s + Number(r.sc || 0), 0);
+        const ks = g.rows.map((r) => mk(r.forMonth)).filter((k) => k !== null).sort((a, b) => a - b);
+        const n = g.rows.length;
+        if (g.mos) { g.name = n === 1 && e.name ? e.name : 'Masjid fund'; g.forText = 'Masjid fund' + (n > 1 ? ' · ' + n + ' donors' : ''); }
+        else {
+          g.name = e.name;
+          const a = ks[0], b = ks[ks.length - 1];
+          g.forText = !ks.length ? esc(e.forMonth) : (a === b ? MON[a % 12] + ' ' + Math.floor(a / 12) : MON[a % 12] + (Math.floor(a / 12) !== Math.floor(b / 12) ? ' ' + Math.floor(a / 12) : '') + ' – ' + MON[b % 12] + ' ' + Math.floor(b / 12)) + ' · ' + n + ' month' + (n > 1 ? 's' : '');
+        }
+        g.meta = [e.receipt, e.account, e.collectedBy ? 'by ' + e.collectedBy : ''].filter(Boolean).join(' · ');
+      });
+      let f = ['dep', 'mos', 'void'].indexOf(args && args[0]) >= 0 ? args[0] : 'all';
+      const is = { all: () => true, dep: (g) => !g.mos && !g.voided, mos: (g) => g.mos && !g.voided, void: (g) => g.voided };
+      const F = [['all', 'All'], ['dep', 'Deposits'], ['mos', 'Masjid fund']]; if (full) F.push(['void', 'Voided']);
+      view.innerHTML = '<h2>Activity</h2><div class="fch" id="fc">' + F.map(([k, l]) => '<button type="button" data-f="' + k + '">' + l + '</button>').join('') + '</div><div id="txl"></div>';
+      const open = (g) => {
+        const e = g.e, admin = state.user.role === 'admin';
+        const what = (e.receipt ? 'Receipt ' + e.receipt : e.mid + ' ' + e.forMonth) + ' (' + g.name + ')';
+        const items = [{ label: 'Open ledger', primary: true, run: () => { location.hash = '#/ledger/' + e.mid; } }];
+        if (admin && !g.voided) items.push({ label: e.receipt ? 'Void receipt…' : 'Void entry…', danger: true, run: () => voidFlow(e.receipt ? { tab: 'Receive', receipt: e.receipt } : { tab: 'Receive', row: e.row, mid: e.mid, forMonth: e.forMonth, deposit: e.deposit }, what, () => viewTx([f])) });
+        rowMenu('', items, {
+          row: true, x: true, label: what,
+          html: '<div class="rcpt"><div class="cap">' + (e.receipt ? 'Receipt ' + esc(e.receipt) : 'Entry without receipt number') + '</div><div class="nm">' + esc(g.name) + '</div><div class="muted">' + esc(e.mid) + '</div>' +
+            '<div class="big' + (g.voided ? ' void' : '') + '">' + tk(g.dep) + '<span class="tk">Tk</span></div>' +
+            (g.voided ? kvRow('Status', '<span class="chip due">Voided</span>', true) + (e.voidedAt ? kvRow('Voided on', e.voidedAt + (e.voidedBy ? ' · by ' + e.voidedBy : '')) : '') + (e.voidReason ? kvRow('Reason', e.voidReason) : '') : '') +
+            kvRow('Date', e.date) + kvRow('For', g.forText, true) +
+            (g.sc ? kvRow('Service charge' + (g.later ? ' (collected later)' : ''), tk(g.sc) + ' Tk') + (g.later ? '' : kvRow('Total received', tk(g.dep + g.sc) + ' Tk')) : '') +
+            (e.account ? kvRow('Received into', e.account) : '') + (e.collectedBy ? kvRow('Collected by', e.collectedBy) : '') + (e.remarks ? kvRow('Remark', e.remarks) : '') + '</div>'
+        });
+      };
+      const draw = () => {
+        $('#fc').querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.f === f); b.setAttribute('aria-pressed', b.dataset.f === f); });
+        const rows = groups.filter(is[f]); let day = null, html = '';
+        rows.forEach((g) => {
+          if (g.e.date !== day) { html += (day === null ? '' : '</div>') + '<div class="day">' + esc(String(g.e.date).replace(/-/g, ' ')) + '</div><div class="card list">'; day = g.e.date; }
+          html += '<div class="item' + (g.voided ? ' void' : '') + '" data-g="' + groups.indexOf(g) + '" role="button" tabindex="0"><div><div class="t">' + esc(g.name) + '</div><div class="s">' + g.forText + '</div>' + (g.meta ? '<div class="s">' + esc(g.meta) + '</div>' : '') + '</div>' +
+            '<div class="rt"><span class="amt">' + tk(g.dep) + ' Tk</span>' + (g.voided ? '<span class="chip xs due">Voided</span>' : '') + '</div></div>';
+        });
+        $('#txl').innerHTML = rows.length ? html + '</div>' : '<div class="card muted">' + (f === 'void' ? 'No voided entries.' : 'Nothing here yet.') + '</div>';
+        $('#txl').querySelectorAll('[data-g]').forEach((el) => { el.onclick = () => open(groups[+el.dataset.g]); el.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); el.click(); } }; });
+      };
+      $('#fc').querySelectorAll('button').forEach((b) => b.onclick = () => { f = b.dataset.f; draw(); });
+      draw();
     } catch (e) { fail(e); }
   }
 
   function viewMore() {
-    const admin = state.user && state.user.role === 'admin';
-    const links = [];
-    if (admin) links.push(['#/member', 'Add member'], ['#/users', 'Users & account linking']);
-    if (can('expenses')) links.push(['#/expenses', 'Expenses']);
-    if (isStaff()) links.push(['#/cash', 'Cash book (Cash / Bank / bKash)']);
-    if (isStaff()) links.push(['#/scdue', 'Service charge due'], ['#/report', 'Monthly report']);
-    if (admin) links.push(['#/reminders', 'Due reminders'], ['#/health', 'Data check'], ['#/backups', 'Backups']);
-    view.innerHTML = '<h2>' + (isStaff() ? 'More' : 'Settings') + '</h2><div class="card who2"><div><div class="t">' + esc(state.user.name) + '</div><div class="muted">' + esc(state.user.id) + ' · ' + esc(state.user.role) + '</div></div><span class="chip ok">logged in</span></div>' + (links.length ? '<div class="card list">' + links.map(([h, l]) => '<a class="item" href="' + h + '" style="color:inherit;text-decoration:none"><span class="t">' + l + '</span><span class="muted">›</span></a>').join('') + '</div>' : '') +
-      '<div class="card" style="margin-top:16px"><b>Change PIN</b><label>Current PIN</label><input id="op" type="password" inputmode="numeric" maxlength="6"><label>New PIN (6 digits)</label><input id="np" type="password" inputmode="numeric" maxlength="6"><button class="btn" id="cp">Change PIN</button><div id="cerr" class="err"></div></div>' +
-      '<button class="btn sec" id="lo">Log out</button>' +
-      '<p class="muted">To install: open the browser menu and choose “Add to Home screen”.</p>';
+    const u = state.user, admin = u && u.role === 'admin';
+    const row = (h, ic, l, hint) => '<a href="' + h + '"><span class="mi">' + ic + '</span><span class="mt">' + l + '</span>' + (hint ? '<span class="mh">' + hint + '</span>' : '') + '<span class="ch">' + IC.chev + '</span></a>';
+    const grp = (title, rows) => (rows.length ? '<h3>' + title + '</h3><div class="card menu">' + rows.join('') + '</div>' : '');
+    const mem = [], mon = [], rep = [];
+    if (admin) mem.push(row('#/member', IC.userPlus, 'Add member'), row('#/users', IC.link, 'Users &amp; account linking'));
+    if (can('expenses')) mon.push(row('#/expenses', IC.money, 'Expenses'));
+    if (isStaff()) mon.push(row('#/cash', IC.book, 'Cash book', 'Cash · Bank · bKash'), row('#/scdue', IC.receipt, 'Service charge due'));
+    if (isStaff()) rep.push(row('#/report', IC.chart, 'Monthly report'));
+    if (admin) rep.push(row('#/reminders', IC.bell, 'Due reminders'), row('#/health', IC.check, 'Data check'), row('#/backups', IC.cloud, 'Backups'));
+    view.innerHTML = '<div class="me"><span class="av" aria-hidden="true">' + esc(initials(u.name).slice(0, 1)) + '</span><div><div class="t">' + esc(u.name) + '</div><div class="s">' + esc(u.id) + ' · Signed in</div></div><button type="button" id="lo">Log out</button></div>' +
+      grp('Members', mem) + grp('Money', mon) + grp('Reports &amp; data', rep) +
+      '<h3>Security</h3><div class="card menu"><button type="button" id="cp"><span class="mi">' + IC.lock + '</span><span class="mt">Change PIN</span><span class="ch">' + IC.chev + '</span></button></div>' +
+      '<p class="muted" style="text-align:center;margin-top:18px">To install: open the browser menu and choose “Add to Home screen”.</p>';
     $('#cp').onclick = async () => {
-      try { await api('changePin', { oldPin: $('#op').value, newPin: $('#np').value }); toast('PIN changed'); $('#op').value = $('#np').value = ''; }
-      catch (e) { $('#cerr').textContent = e.message; }
+      const v = await sheet({ title: 'Change PIN', fields: [{ id: 'op', label: 'Current PIN', type: 'password', inputmode: 'numeric', required: true }, { id: 'np', label: 'New PIN (6 digits)', type: 'password', inputmode: 'numeric', required: true }, { id: 'np2', label: 'New PIN again', type: 'password', inputmode: 'numeric', required: true }], ok: 'Change PIN' });
+      if (!v) return;
+      if (!/^\d{6}$/.test(v.np)) { toast('PIN must be exactly 6 digits. Nothing was changed.', 5000); return; }
+      if (v.np !== v.np2) { toast('The two new PINs are not the same. Nothing was changed.', 5000); return; }
+      try { await api('changePin', { oldPin: v.op, newPin: v.np }); toast('PIN changed'); }
+      catch (e) { toast(e.message, 6000); }
     };
     $('#lo').onclick = () => logout();
   }
@@ -645,7 +788,7 @@
     let p = { fields: {} };
     try { if (mid) p = await api('profile', { mid }); } catch (e) { return fail(e); }
     const fields = MF.filter(([k]) => k !== 'nid' || !mid || p.hasNidColumn);
-    view.innerHTML = '<a href="' + (mid ? '#/profile/' + esc(mid) : '#/accounts') + '" class="muted">← Back</a><h2>' + (mid ? 'Edit ' + esc(mid) : 'Add member') + '</h2><div class="card">' +
+    view.innerHTML = '<a class="back" href="' + (mid ? '#/profile/' + esc(mid) : '#/accounts') + '"><i>' + IC.back + '</i>Back</a><h2>' + (mid ? 'Edit ' + esc(mid) : 'Add member') + '</h2><div class="card">' +
       fields.map(([k, l]) => '<label>' + esc(l) + '</label><input data-f="' + k + '" value="' + esc(p.fields[k] || '') + '"' + (k === 'phone' ? ' inputmode="tel"' : '') + (k === 'dob' ? ' placeholder="e.g. 12-Mar-1990"' : '') + '>').join('') +
       (mid ? '' : '<label>Share account under an existing Account Holder? (optional)</label><input id="holder" placeholder="e.g. ATFS-0002 — leave empty for own login" autocapitalize="characters"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sendpin" checked style="width:auto"> Send login PIN by SMS (own login only)</label>') +
       '<button class="btn" id="save">' + (mid ? 'Save changes' : 'Add member') + '</button><div id="ferr" class="err"></div></div>' +
@@ -671,7 +814,7 @@
     try {
       const p = await api('profile', { mid });
       const label = Object.fromEntries(MF);
-      view.innerHTML = '<a href="#/ledger/' + esc(mid) + '" class="muted">← Ledger</a><h2>' + esc(p.fields.name || mid) + '</h2><div class="card">' +
+      view.innerHTML = '<a class="back" href="#/ledger/' + esc(mid) + '"><i>' + IC.back + '</i>Ledger</a><h2>' + esc(p.fields.name || mid) + '</h2><div class="card">' +
         '<div class="kv"><span class="l">Member ID</span><span class="v">' + esc(mid) + '</span></div>' +
         (p.holder && p.holder !== mid ? '<div class="kv"><span class="l">Account Holder</span><span class="v">' + esc(p.holder) + '</span></div>' : '') +
         Object.keys(p.fields).filter((k) => k !== 'name').map((k) => '<div class="kv"><span class="l">' + esc((label[k] || k).replace(' *', '').replace(/\s*\(.*\)/, '')) + '</span><span class="v">' + (esc(p.fields[k]) || '<span class="muted">—</span>') + '</span></div>').join('') + '</div>' +
@@ -725,7 +868,7 @@
     busy();
     try {
       const [d, money, pend] = await Promise.all([api('expenses', { limit: 100 }), moneyAccounts(), api('pending').catch(() => [])]);
-      view.innerHTML = '<a href="#/more" class="muted">← More</a><h2>Expenses</h2><div class="grid"><div class="stat"><div class="l">Somiti expenses</div><div class="v">' + tk(d.totals.Somiti) + ' Tk</div></div><div class="stat"><div class="l">Mosjid expenses</div><div class="v">' + tk(d.totals.Mosjid) + ' Tk</div></div>' + (d.totals.Withdrawal ? '<div class="stat"><div class="l">Member withdrawals</div><div class="v">' + tk(d.totals.Withdrawal) + ' Tk</div></div>' : '') + '</div>' +
+      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Expenses</h2><div class="grid"><div class="stat"><div class="l">Somiti expenses</div><div class="v">' + tk(d.totals.Somiti) + ' Tk</div></div><div class="stat"><div class="l">Mosjid expenses</div><div class="v">' + tk(d.totals.Mosjid) + ' Tk</div></div>' + (d.totals.Withdrawal ? '<div class="stat"><div class="l">Member withdrawals</div><div class="v">' + tk(d.totals.Withdrawal) + ' Tk</div></div>' : '') + '</div>' +
         (pend.length ? '<h3>Waiting for approval (' + pend.length + ')</h3><div class="card">' + pend.map((p) => '<div class="ent"><div><b>' + esc(p.purpose) + '</b> <span class="chip">' + esc(p.fund) + '</span><div class="muted">' + esc(p.date) + ' · by ' + esc(p.by) + ' · from ' + esc(p.paidFrom) + '</div>' + (can('expenses') && p.by !== state.user.id ? '<div class="row" style="gap:6px;margin-top:4px"><button class="btn sm" data-ok="' + esc(p.id) + '">Approve</button><button class="btn sm sec" data-no="' + esc(p.id) + '">Reject</button></div>' : '<div class="muted">Needs a different person to approve</div>') + '</div><div class="amt">' + tk(p.amount) + '</div></div>').join('') + '</div>' : '') +
         (can('expenses') ? '<h3>New expense</h3><div class="card"><label>Fund</label><div class="tabs"><button class="on" data-fund="Somiti">Somiti</button><button data-fund="Mosjid">🕌 Mosjid</button></div>' +
           '<label>Purpose</label><input id="ep" placeholder="e.g. Bank charge, printing forms"><label>Amount (Tk)</label><input id="ea" type="number" inputmode="numeric"><label>Date</label><input id="ed" type="date" value="' + today() + '"><label>Paid from</label><select id="ef">' + moneyOpts(money) + '</select><label>Remarks (optional)</label><input id="er">' +
@@ -760,7 +903,7 @@
       const admin = state.user.role === 'admin';
       const accOpts = moneyOpts(c.accounts);
       if (!c.started) {
-        view.innerHTML = '<a href="#/more" class="muted">← More</a><h2>Cash book</h2><div class="card"><b>Set opening balances</b><p class="muted">Enter how much is in each place at the START of the chosen day (count the cash, check the bank statement). From then on the app tracks every taka automatically, and the bank balance is never typed by hand again.</p>' +
+        view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Cash book</h2><div class="card"><b>Set opening balances</b><p class="muted">Enter how much is in each place at the START of the chosen day (count the cash, check the bank statement). From then on the app tracks every taka automatically, and the bank balance is never typed by hand again.</p>' +
           (admin ? '<label>Start date</label><input id="od" type="date" value="' + today() + '">' + c.accounts.map((a) => '<label>' + esc(a) + ' (Tk)</label><input data-open="' + esc(a) + '" type="number" inputmode="numeric" value="0">').join('') + '<button class="btn" id="osave">Save opening balances</button><div id="oerr" class="err"></div>' : '<p>Ask the admin to set opening balances.</p>') + '</div>';
         if ($('#osave')) $('#osave').onclick = async () => {
           if (!await ask('Save opening balances? This is the starting point for all balances.')) return;
@@ -770,7 +913,7 @@
         return;
       }
       const ck = c.check;
-      view.innerHTML = '<a href="#/more" class="muted">← More</a><h2>Cash book</h2><div class="muted">Tracking since ' + esc(c.start) + '</div>' +
+      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Cash book</h2><div class="muted">Tracking since ' + esc(c.start) + '</div>' +
         '<div class="grid" style="margin-top:10px">' + Object.keys(c.balances).map((a) => '<a class="stat tile" href="#/acct/' + encodeURIComponent(a) + '"><div class="l">' + esc(a) + '</div><div class="v">' + tk(c.balances[a]) + ' Tk</div>' + (c.lastRecon[a] ? '<div class="muted">Checked ' + esc(c.lastRecon[a].date) + (c.lastRecon[a].diff ? ' · <span style="color:var(--red)">diff ' + tk(c.lastRecon[a].diff) + '</span>' : ' · ✓') + '</div>' : '') + '<div class="s">View ledger ›</div></a>').join('') +
         '<div class="stat"><div class="l">Total</div><div class="v">' + tk(c.total) + ' Tk</div></div></div>' +
         '<div class="card" style="margin-top:12px;background:' + (ck.ok ? 'var(--grnbg)' : 'var(--redbg)') + '">' + (ck.ok ? '✅ Matches the Dashboard total' + (c.sinceStart.profit || c.sinceStart.charges ? ' (+ bank profit − charges)' : '') : '⚠️ Does not match the Dashboard: app ' + tk(c.total) + ' vs expected ' + tk(ck.expected) + '. Check opening balances or missing entries.') + '</div>' +
@@ -810,10 +953,10 @@
     busy();
     try {
       const L = await api('acctLedger', { account: acct, month });
-      if (!L.started) { view.innerHTML = '<a href="#/cash" class="muted">← Cash book</a><h2>Account ledger</h2><div class="card">Set opening balances in the Cash book first.</div>'; return; }
+      if (!L.started) { view.innerHTML = '<a class="back" href="#/cash"><i>' + IC.back + '</i>Cash book</a><h2>Account ledger</h2><div class="card">Set opening balances in the Cash book first.</div>'; return; }
       const i = L.months.indexOf(L.month); const prev = i > 0 ? L.months[i - 1] : '', next = i >= 0 && i < L.months.length - 1 ? L.months[i + 1] : '';
       const link = (a, m) => '#/acct/' + encodeURIComponent(a) + (m ? '/' + m : '');
-      view.innerHTML = '<a href="#/cash" class="muted">← Cash book</a><h2>' + esc(L.account) + ' ledger</h2>' +
+      view.innerHTML = '<a class="back" href="#/cash"><i>' + IC.back + '</i>Cash book</a><h2>' + esc(L.account) + ' ledger</h2>' +
         '<div class="tabs">' + L.accounts.map((a) => '<button type="button" class="' + (a === L.account ? 'on' : '') + '" data-acc="' + esc(a) + '">' + esc(a) + '</button>').join('') + '</div>' +
         '<div class="mnav">' + (prev ? '<a class="btn sm sec" href="' + link(L.account, prev) + '" aria-label="Previous month">‹</a>' : '<span class="btn sm sec off" aria-hidden="true">‹</span>') +
         '<b>' + esc(L.label) + '</b>' + (next ? '<a class="btn sm sec" href="' + link(L.account, next) + '" aria-label="Next month">›</a>' : '<span class="btn sm sec off" aria-hidden="true">›</span>') + '</div>' +
@@ -830,7 +973,7 @@
     busy();
     try {
       const r = await api('reminders', { send: false });
-      view.innerHTML = '<a href="#/more" class="muted">← More</a><h2>Due reminders</h2><div class="card"><div class="kv"><span class="l">Automatic monthly reminder</span><span class="v">' + (r.on ? 'ON · day ' + r.day : 'OFF') + '</span></div><div class="kv"><span class="l">Remind from</span><span class="v">' + r.minMonths + '+ months due</span></div><div class="kv"><span class="l">Last sent</span><span class="v">' + esc(r.lastSent || 'never') + '</span></div><p class="muted">Turn automatic reminders on or off in the App_Settings tab (REMINDERS_ON = YES/NO).</p></div>' +
+      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Due reminders</h2><div class="card"><div class="kv"><span class="l">Automatic monthly reminder</span><span class="v">' + (r.on ? 'ON · day ' + r.day : 'OFF') + '</span></div><div class="kv"><span class="l">Remind from</span><span class="v">' + r.minMonths + '+ months due</span></div><div class="kv"><span class="l">Last sent</span><span class="v">' + esc(r.lastSent || 'never') + '</span></div><p class="muted">Turn automatic reminders on or off in the App_Settings tab (REMINDERS_ON = YES/NO).</p></div>' +
         '<h3>Members due (' + r.list.length + ')</h3><div class="card">' + (r.list.map((x) => '<div class="ent"><div><b>' + esc(x.name) + '</b> <span class="muted">' + esc(x.mid) + '</span><div class="muted">' + (x.sms ? 'SMS' : 'WhatsApp only') + '</div></div><div class="amt"><span class="chip due">' + x.due + ' Due</span>' + (x.wa ? '<div><a target="_blank" rel="noopener" href="' + esc(x.wa) + '">💬</a></div>' : '') + '</div></div>').join('') || '<div class="muted">Nobody is due</div>') + '</div>' +
         (r.list.length ? '<button class="btn" id="send">Send SMS reminders now (' + r.list.filter((x) => x.sms).length + ')</button>' : '');
       if ($('#send')) $('#send').onclick = async () => {
@@ -850,7 +993,7 @@
       const hist = only ? hist0.filter((x) => x.mid === only) : hist0;
       const list = only ? list0.filter((x) => x.mid === only) : list0;
       const total = list0.reduce((t, x) => t + x.amount, 0);
-      view.innerHTML = '<a href="' + (only ? '#/ledger/' + esc(only) : '#/more') + '" class="muted">← Back</a><h2>Service charge due</h2>' +
+      view.innerHTML = '<a class="back" href="' + (only ? '#/ledger/' + esc(only) : '#/more') + '"><i>' + IC.back + '</i>Back</a><h2>Service charge due</h2>' +
         (!only ? '<div class="card"><div class="muted">Total not yet paid</div><div class="total">' + tk(total) + ' Tk</div><div class="muted">' + list0.length + ' member(s)</div></div>' : '') +
         (can('payments') && list.length ? '<div class="card"><label>Received into</label><select id="sacct">' + moneyOpts(money) + '</select><label>Collected by</label><input id="scb" placeholder="Who received the money"><label>Date</label><input id="sdate" type="date" value="' + today() + '"></div>' : '') +
         '<div class="card">' + (list.map((x) => '<div class="ent"><div><b>' + esc(x.name) + '</b> <span class="muted">' + esc(x.mid) + '</span><div class="muted">' + esc(x.months.join(', ')) + '</div>' +
@@ -886,8 +1029,8 @@
       const r = await api('monthReport', { month: ym });
       const c = r.collections, e = r.expenses;
       const kv = (l, v) => '<div class="kv"><span class="l">' + esc(l) + '</span><span class="v">' + esc(v) + '</span></div>';
-      view.innerHTML = '<a href="#/more" class="muted">← More</a><h2>Monthly report</h2><input type="month" id="ym" value="' + esc(ym) + '">' +
-        '<h3>' + esc(r.month) + ' · Collections</h3><div class="card">' + kv('Member deposits', tk(c.deposits) + ' Tk') + kv('Service charge', tk(c.serviceCharge) + ' Tk') + kv('Mosjid Fund', tk(c.mosjid) + ' Tk') + kv('Total received', tk(c.deposits + c.serviceCharge + c.mosjid) + ' Tk') + kv('Entries', c.count) +
+      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Monthly report</h2><input type="month" id="ym" value="' + esc(ym) + '">' +
+        '<h3>' + esc(r.month) + ' · Collections</h3><div class="card">' + kv('Member deposits', tk(c.deposits) + ' Tk') + kv('Service charge', tk(c.serviceCharge) + ' Tk') + kv('Masjid fund', tk(c.mosjid) + ' Tk') + kv('Total received', tk(c.deposits + c.serviceCharge + c.mosjid) + ' Tk') + kv('Entries', c.count) +
         Object.keys(c.byAccount).map((a) => kv('Into ' + a, tk(c.byAccount[a]) + ' Tk')).join('') + '</div>' +
         '<h3>Money out</h3><div class="card">' + kv('Somiti expenses', tk(e.Somiti) + ' Tk') + kv('Mosjid expenses', tk(e.Mosjid) + ' Tk') + kv('Member withdrawals', tk(e.Withdrawal || 0) + ' Tk') + kv('Voided entries', r.voided) + '</div>' +
         (r.balances ? '<h3>Balances now</h3><div class="card">' + Object.keys(r.balances).map((a) => kv(a, tk(r.balances[a]) + ' Tk')).join('') + '</div>' : '') +
@@ -901,7 +1044,7 @@
           const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
           doc.setFontSize(16); doc.text('At-Taqwa Somiti - Monthly Report', 40, 50); doc.setFontSize(11); doc.text(r.month, 40, 68);
           const head = { headStyles: { fillColor: [15, 91, 70] }, styles: { fontSize: 9 } };
-          doc.autoTable(Object.assign({ startY: 85, head: [['Collections', 'Tk']], body: [['Member deposits', tk(c.deposits)], ['Service charge', tk(c.serviceCharge)], ['Mosjid Fund', tk(c.mosjid)], ['Total received', tk(c.deposits + c.serviceCharge + c.mosjid)]].concat(Object.keys(c.byAccount).map((a) => ['Into ' + a, tk(c.byAccount[a])])) }, head));
+          doc.autoTable(Object.assign({ startY: 85, head: [['Collections', 'Tk']], body: [['Member deposits', tk(c.deposits)], ['Service charge', tk(c.serviceCharge)], ['Masjid fund', tk(c.mosjid)], ['Total received', tk(c.deposits + c.serviceCharge + c.mosjid)]].concat(Object.keys(c.byAccount).map((a) => ['Into ' + a, tk(c.byAccount[a])])) }, head));
           doc.autoTable(Object.assign({ head: [['Money out', 'Tk']], body: [['Somiti expenses', tk(e.Somiti)], ['Mosjid expenses', tk(e.Mosjid)], ['Member withdrawals', tk(e.Withdrawal || 0)], ['Voided entries (count)', String(r.voided)]] }, head));
           if (e.rows.length) doc.autoTable(Object.assign({ head: [['Date', 'Expense', 'Fund', 'Tk']], body: e.rows.map((x) => [x.date, clean(x.purpose), x.fund, tk(x.amount)]) }, head));
           if (r.balances) doc.autoTable(Object.assign({ head: [['Balance now', 'Tk']], body: Object.keys(r.balances).map((a) => [a, tk(r.balances[a])]) }, head));
@@ -918,7 +1061,7 @@
     busy();
     try {
       const list = await api('dataHealth');
-      view.innerHTML = '<a href="#/more" class="muted">← More</a><h2>Data check (' + list.length + ')</h2>' +
+      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Data check (' + list.length + ')</h2>' +
         (list.length ? '<div class="card">' + list.map((x) => '<div class="ent"><div><b>' + esc(x.name) + '</b> <span class="muted">' + esc(x.mid) + '</span><div class="muted">' + esc(x.issue) + '</div></div>' + (/^ATFS-/.test(x.mid) ? '<a class="btn sm sec" href="#/member/' + esc(x.mid) + '">Fix</a>' : /^(ADMIN|MGT)/.test(x.mid) ? '<a class="btn sm sec" href="#/users">Fix</a>' : '') + '</div>').join('') + '</div>' : '<div class="card">✅ Everything looks complete</div>');
     } catch (e) { fail(e); }
   }
@@ -928,7 +1071,7 @@
     const mid = args[0]; busy();
     try {
       const [p, money] = await Promise.all([api('closePreview', { mid }), moneyAccounts()]);
-      view.innerHTML = '<a href="#/ledger/' + esc(mid) + '" class="muted">← Ledger</a><h2>Close account</h2><div class="card">' +
+      view.innerHTML = '<a class="back" href="#/ledger/' + esc(mid) + '"><i>' + IC.back + '</i>Ledger</a><h2>Close account</h2><div class="card">' +
         '<div class="kv"><span class="l">Member</span><span class="v">' + esc(p.mid + ' · ' + p.name) + '</span></div><div class="kv"><span class="l">Months paid</span><span class="v">' + p.months + '</span></div>' +
         '<div class="kv"><span class="l">Deposit to pay back</span><span class="v total">' + tk(p.deposits) + ' Tk</span></div><div class="muted">Service charges are Somiti income and are not paid back.</div></div>' +
         (!p.ready ? '<div class="card" style="background:var(--redbg)">⚠️ The one-time Dashboard update (applyDashboardV2) has not been run yet.</div>' :
@@ -954,7 +1097,7 @@
     try {
       const b = await api('backupStatus');
       const row = (l, v) => '<div class="kv"><span class="l">' + l + '</span><span class="v" style="font-weight:500">' + esc(v) + '</span></div>';
-      view.innerHTML = '<a href="#/more" class="muted">← More</a><h2>Backups</h2><div class="card">' +
+      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Backups</h2><div class="card">' +
         row('GitHub repo', b.repo || 'not set') + row('GitHub token', b.hasToken ? 'set' : 'missing') +
         row('Last full backup', b.full) + row('Last quick backup', b.quick) + row('Last Drive copy', b.drive) +
         row('Waiting to back up', b.pending ? 'yes (within 10 min)' : 'no') + row('Schedules', b.triggers.length ? b.triggers.join(', ') : 'not installed') + '</div>' +
@@ -968,7 +1111,7 @@
     busy();
     try {
       const users = await api('users');
-      view.innerHTML = '<a href="#/more" class="muted">← Settings</a><h2>Users (' + users.length + ')</h2>' +
+      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>Settings</a><h2>Users (' + users.length + ')</h2>' +
         '<input class="search" id="q" placeholder="Search name or ID"><div id="ul"></div>' +
         '<h3>Add management / admin user</h3><div class="card"><label>User ID</label><input id="nid" placeholder="e.g. MGT-01" autocapitalize="characters"><label>Name</label><input id="nname"><label>Mobile</label><input id="nphone" inputmode="tel"><label>Role</label><select id="nrole"><option value="management">Management</option><option value="admin">Admin</option></select><button class="btn" id="nadd">Add user</button><div id="nerr" class="err"></div></div>';
       const draw = () => {

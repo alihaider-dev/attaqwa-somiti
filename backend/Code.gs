@@ -470,7 +470,8 @@ function accounts_(u) {
   // nextKey = the first unpaid month (year * 12 + month), so the phone can show the months without asking the server.
   const lastKey = {}; receiveRows_().forEach(r => { if (r.forMonth) { const k = monthKey_(r.forMonth); if (!(r.mid in lastKey) || k > lastKey[r.mid]) lastKey[r.mid] = k; } });
   const startKey = monthKey_(startMonth_());
-  return dash.filter(m => !mine || mine.has(m.mid)).map(m => Object.assign({ holder: holderOf[m.mid] || '', inactive: dueMonths_(m.status) >= lim, scOwed: sc[m.mid] ? sc[m.mid].amount : 0, scMonths: sc[m.mid] ? sc[m.mid].months.length : 0, nextKey: m.mid in lastKey ? lastKey[m.mid] + 1 : startKey }, m));
+  const rate = monthlyDeposit_();
+  return dash.filter(m => !mine || mine.has(m.mid)).map(m => Object.assign({ holder: holderOf[m.mid] || '', inactive: dueMonths_(m.status) >= lim, scOwed: sc[m.mid] ? sc[m.mid].amount : 0, scMonths: sc[m.mid] ? sc[m.mid].months.length : 0, rate: rate, nextKey: m.mid in lastKey ? lastKey[m.mid] + 1 : startKey }, m));
 }
 /** Everything the payment screen needs, in ONE call. */
 function payInit_(u) {
@@ -511,7 +512,24 @@ function ledger_(u, mid) {
 function transactions_(limit) {
   const rows = receiveRows_();
   rows.sort((a, b) => (b.date - a.date) || (b.row - a.row));
-  return rows.slice(0, Math.min(limit, 300)).map(r => ({ row: r.row, date: fmtDate_(r.date), forMonth: fmtMonth_(r.forMonth), mid: r.mid, name: r.name, deposit: r.deposit, sc: r.sc, remarks: r.remarks, receipt: r.receipt, collectedBy: r.collectedBy }));
+  const out = rows.slice(0, Math.min(limit, 300)).map(r => ({ row: r.row, date: fmtDate_(r.date), forMonth: fmtMonth_(r.forMonth), mid: r.mid, name: r.name, deposit: r.deposit, sc: r.sc, remarks: r.remarks, receipt: r.receipt, collectedBy: r.collectedBy, account: r.account, scLater: r.scLater, _t: r.date ? r.date.getTime() : 0 }));
+  // Voided receive entries (read-only copies from App_Voided) so the Activity screen can show them struck through.
+  let voided = [];
+  try {
+    voided = rowsAsObjects_(CFG.TABS.VOID, VOID_COLS).filter(v => String(v['Tab']) === CFG.TABS.RECEIVE).slice(-60).map(v => {
+      let r = null; try { r = JSON.parse(v['Original Row (JSON)']); } catch (e) { r = null; }
+      if (!Array.isArray(r) || r.length < 9 || !String(r[2] || '').trim()) return null;
+      const d = toDate_(r[0]) || (r[0] ? new Date(r[0]) : null), fm = toDate_(r[1]) || (r[1] ? new Date(r[1]) : null);
+      const at = v['Voided At'] instanceof Date ? v['Voided At'] : toDate_(v['Voided At']);
+      if (!d || isNaN(d.getTime())) return null;
+      return { voided: true, row: 0, date: fmtDate_(d), forMonth: fm && !isNaN(fm.getTime()) ? fmtMonth_(fm) : '', mid: String(r[2]).trim(), name: r[3], deposit: num_(r[4]), sc: num_(r[5]), remarks: String(r[6] || ''), receipt: String(r[7] || ''), collectedBy: String(r[8] || ''), account: String(r[11] || '').trim(), scLater: String(r[13] || '').trim(),
+        voidReason: String(v['Reason'] || ''), voidedBy: String(v['Voided By'] || ''), voidedAt: at ? fmtDate_(at) : '', _t: d.getTime() };
+    }).filter(x => x);
+  } catch (e) { voided = []; }
+  const all = out.concat(voided);
+  all.sort((x, y) => (y._t - x._t) || ((y.voided ? 0 : y.row) - (x.voided ? 0 : x.row)));
+  all.forEach(x => delete x._t);
+  return all;
 }
 
 /* ---------------- payments ---------------- */
