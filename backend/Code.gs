@@ -366,7 +366,9 @@ function once_(u, action, rid, fn) {
 
 /* ---------------- auth actions ---------------- */
 function login_(b) {
-  const id = String(b.userId || '').trim().toUpperCase();
+  let id = String(b.userId || '').trim().toUpperCase();
+  if (/^\d{1,5}$/.test(id)) id = 'ATFS-' + id.padStart(4, '0'); // a member who typed only the number
+  else if (/^ATFS\s*-?\s*\d+$/.test(id)) id = 'ATFS-' + id.replace(/\D/g, '').padStart(4, '0'); // "atfs3", "ATFS 03"
   const pin = String(b.pin || '').trim();
   const users = rowsAsObjects_(CFG.TABS.USERS, USER_COLS);
   const u = users.find(x => String(x.UserID).toUpperCase() === id);

@@ -263,3 +263,9 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
 input[type=number]{-moz-appearance:textfield;appearance:textfield}
 input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .paybar .tk{color:var(--gold)}
+.idw{display:flex;align-items:stretch}
+.idw span{display:flex;align-items:center;padding:0 4px 0 14px;border:1px solid var(--line);border-right:0;border-radius:12px 0 0 12px;background:var(--soft);font-size:16px;font-weight:700;color:var(--ink);letter-spacing:.02em}
+.idw.pre input{border-radius:0 12px 12px 0;border-left:0;padding-left:4px;background:var(--soft);font-weight:700;letter-spacing:.04em}
+.idw.pre:focus-within span,.idw.pre:focus-within input{background:#fff}
+.idw.pre:focus-within{outline:2px solid var(--g);border-radius:12px}
+.idw.pre input:focus{outline:0}

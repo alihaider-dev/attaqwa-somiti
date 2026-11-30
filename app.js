@@ -315,7 +315,7 @@
     if (linkId) { tab = /^ATFS-/.test(linkId) ? 'member' : 'admin'; try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* ignore */ } }
     view.innerHTML = '<div class="lhead"><img src="logo-seal.svg" alt="" width="132" height="132"><h1>At-Taqwa Somiti</h1><p>Assalamu alaikum. Sign in to continue.</p></div>' +
       '<form id="lf" class="lcard"><div class="seg"><button type="button" id="tm">Member</button><button type="button" id="ta">Admin</button></div>' +
-      '<label for="lid" id="lidl"></label><input id="lid" autocomplete="username" autocapitalize="characters" autocorrect="off" spellcheck="false" required>' +
+      '<label for="lid" id="lidl"></label><div class="idw"><span id="lpre" aria-hidden="true">ATFS-</span><input id="lid" autocomplete="username" autocapitalize="characters" autocorrect="off" spellcheck="false" required></div>' +
       '<label for="lpin">6-digit PIN</label><div class="pinw"><input id="lpin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" required><div class="pinc" aria-hidden="true">' + '<i></i>'.repeat(6) + '</div></div>' +
       '<button class="btn" id="lbtn">Sign in</button><div id="lerr" class="err"></div><p class="muted" id="lhelp"></p></form>' +
       '<p class="lfoot">Your PIN is private. The Somiti will never ask for it by phone or message.</p>';
@@ -324,19 +324,28 @@
       $('#tm').classList.toggle('on', t === 'member'); $('#ta').classList.toggle('on', t === 'admin');
       $('#tm').setAttribute('aria-pressed', t === 'member'); $('#ta').setAttribute('aria-pressed', t === 'admin');
       $('#lidl').textContent = t === 'admin' ? 'Admin ID' : 'Member ID';
-      $('#lid').placeholder = t === 'admin' ? 'ADMIN-00' : 'ATFS-0000';
+      const l = $('#lid'), num = t === 'member';
+      // Members type only the number; "ATFS-" is fixed in front. Anything already typed is kept as its digits.
+      if (num) l.value = l.value.replace(/\D/g, '').slice(0, 5);
+      l.placeholder = num ? '0003' : 'ADMIN-01';
+      l.inputMode = num ? 'numeric' : 'text'; l.maxLength = num ? 5 : 20;
+      l.setAttribute('aria-label', num ? 'Member ID number, after ATFS-' : 'Admin ID');
+      $('#lpre').classList.toggle('hidden', !num); l.parentNode.classList.toggle('pre', num);
       $('#lhelp').textContent = t === 'admin' ? 'Forgot your PIN? Another admin can reset it.' : 'Forgot your PIN? Ask the admin to reset it.';
     };
     $('#tm').onclick = () => setTab('member'); $('#ta').onclick = () => setTab('admin'); setTab(tab);
     const cells = view.querySelectorAll('.pinc i');
     const paintPin = () => { const p = $('#lpin'); const v = p.value.replace(/\D/g, '').slice(0, 6); if (v !== p.value) p.value = v; cells.forEach((c, i) => { c.className = (i < v.length ? 'f' : '') + (i === Math.min(v.length, 5) ? ' cur' : ''); }); };
     $('#lpin').oninput = paintPin; paintPin();
-    if (linkId) { $('#lid').value = linkId; setTimeout(() => $('#lpin').focus(), 100); }
+    $('#lid').oninput = () => { const l = $('#lid'); if (tab !== 'member') return; const v = l.value.replace(/\D/g, '').slice(0, 5); if (v !== l.value) l.value = v; if (v.length === 4) $('#lpin').focus(); };
+    const fullId = () => { const v = $('#lid').value.trim().toUpperCase(); if (tab !== 'member') return v; const d = v.replace(/\D/g, ''); return d ? 'ATFS-' + d.padStart(4, '0') : ''; };
+    if (linkId) { $('#lid').value = tab === 'member' ? linkId.replace(/\D/g, '') : linkId; setTimeout(() => $('#lpin').focus(), 100); }
     $('#lf').onsubmit = async (e) => {
       e.preventDefault();
       const b = $('#lbtn'); b.disabled = true; b.textContent = 'Checking…'; $('#lerr').textContent = '';
       try {
-        const r = await api('login', { userId: $('#lid').value.trim(), pin: $('#lpin').value.trim() });
+        const id = fullId(); if (!id) throw new Error('Type your member number');
+        const r = await api('login', { userId: id, pin: $('#lpin').value.trim() });
         state.token = r.token; state.user = r.user; store.set('token', r.token); store.set('user', r.user);
         location.hash = isStaff() ? '#/dashboard' : '#/accounts';
       } catch (err) { $('#lerr').textContent = err.message; b.disabled = false; b.textContent = 'Sign in'; $('#lpin').value = ''; paintPin(); }
