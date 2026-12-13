@@ -18,14 +18,14 @@
 
   /* ---------- API ---------- */
   // Speed: read-only screens show the last saved copy instantly, then refresh in the background.
-  const CACHEABLE = ['acctLedger', 'payInit', 'scDue', 'scHistory', 'dashboard', 'accounts', 'ledger', 'transactions', 'expenses', 'cashbook', 'profile', 'moneyAccounts', 'users', 'collectorNames', 'pending', 'monthReport'];
+  const CACHEABLE = ['acctLedger', 'payInit', 'scDue', 'scHistory', 'dashboard', 'accounts', 'ledger', 'transactions', 'expenses', 'cashbook', 'profile', 'moneyAccounts', 'users', 'collectorNames', 'pending', 'monthReport', 'funds', 'fundLedger', 'fundInit'];
   const fresh = {};
   // True once the user has typed or picked something on the current screen: then a background refresh must not redraw it.
   let dirty = false;
   document.addEventListener('input', () => { dirty = true; }, true);
   document.addEventListener('change', () => { dirty = true; }, true);
   // One-time save ID: a retry of the SAME save (after no answer) carries the same ID, so the server saves it only once.
-  const ONCE = ['addPayment', 'addMosjid', 'addExpense', 'addCash', 'reconcile', 'collectSc', 'decide', 'closeAccount', 'voidEntry', 'addMember'];
+  const ONCE = ['addPayment', 'addMosjid', 'fundTransfer', 'setFundManager', 'addExpense', 'addCash', 'reconcile', 'collectSc', 'decide', 'closeAccount', 'voidEntry', 'addMember'];
   const newNonce = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   let nonce = newNonce();
   function ridOf(action, data) {
@@ -119,10 +119,10 @@
     });
   }
   /* Member picker: search by name or ID, shows each member's status. Resolves the Member ID or null. */
-  function pickMember(list) {
+  function pickMember(list, title) {
     return new Promise((done) => {
       const w = document.createElement('div'); w.className = 'ov';
-      w.innerHTML = '<div class="sheet picker" role="dialog" aria-modal="true" aria-label="Choose member"><h2>Choose member</h2><input id="pk_q" type="search" placeholder="Search name or ID…" autocomplete="off" aria-label="Search name or ID"><div id="pk_l" class="pk-list"></div><button type="button" class="btn sec" id="pk_no">Cancel</button></div>';
+      w.innerHTML = '<div class="sheet picker" role="dialog" aria-modal="true" aria-label="' + esc(title || 'Choose member') + '"><h2>' + esc(title || 'Choose member') + '</h2><input id="pk_q" type="search" placeholder="Search name or ID…" autocomplete="off" aria-label="Search name or ID"><div id="pk_l" class="pk-list"></div><button type="button" class="btn sec" id="pk_no">Cancel</button></div>';
       document.body.appendChild(w);
       const key = (e) => { if (e.key === 'Escape') close(null); };
       const close = (v) => { document.removeEventListener('keydown', key); w.remove(); done(v); };
@@ -132,7 +132,7 @@
       const draw = () => {
         const q = w.querySelector('#pk_q').value.trim().toLowerCase();
         const f = list.filter((a) => !q || (a.name + ' ' + a.mid).toLowerCase().indexOf(q) >= 0);
-        w.querySelector('#pk_l').innerHTML = f.map((a) => '<button type="button" class="pk" data-mid="' + esc(a.mid) + '"><span class="pk-t"><span class="t">' + esc(a.name) + '</span><span class="s">' + esc(a.mid) + ' · up to ' + esc(mlab(a.paidUpTo)) + (a.scOwed ? ' · SC due ' + tk(a.scOwed) : '') + '</span></span>' + statusChip(a.status) + '</button>').join('') || '<div class="muted" style="padding:16px 0">No member found</div>';
+        w.querySelector('#pk_l').innerHTML = f.map((a) => '<button type="button" class="pk" data-mid="' + esc(a.mid) + '"><span class="pk-t"><span class="t">' + esc(a.name) + '</span><span class="s">' + (a.sub !== undefined ? esc(a.sub) : esc(a.mid) + ' · up to ' + esc(mlab(a.paidUpTo)) + (a.scOwed ? ' · SC due ' + tk(a.scOwed) : '')) + '</span></span>' + (a.status ? statusChip(a.status) : '') + '</button>').join('') || '<div class="muted" style="padding:16px 0">No member found</div>';
         w.querySelectorAll('.pk').forEach((b) => b.onclick = () => close(b.dataset.mid));
       };
       w.querySelector('#pk_q').oninput = draw; draw();
@@ -235,7 +235,7 @@
   };
   function navItems() {
     if (!state.user) return [];
-    if (!isStaff()) return [['#/accounts', IC.card, 'My Accounts'], ['#/more', IC.user, 'Settings']];
+    if (!isStaff()) return [['#/accounts', IC.card, 'My Accounts']].concat(myFundIds().length ? [['#/funds', IC.home, 'Funds']] : []).concat([['#/more', IC.user, 'Settings']]);
     const n = [['#/dashboard', IC.dash, 'Dashboard'], ['#/accounts', IC.users, 'Accounts']];
     if (can('payments')) n.push(['#/pay', IC.plus, 'New payment', true]);
     n.push(['#/tx', IC.list, 'Activity'], ['#/more', IC.more, 'More']);
@@ -250,9 +250,161 @@
     $('#who').textContent = state.user.role === 'admin' ? 'Admin' : state.user.role === 'management' ? 'Management' : '';
     let cur = location.hash.split('/').slice(0, 2).join('/');
     if (cur === '#/ledger' || cur === '#/dues' || cur === '#/profile') cur = '#/accounts';
+    if (cur === '#/fund' || cur === '#/give') cur = isStaff() ? (cur === '#/give' ? '#/pay' : '#/more') : '#/funds';
+    if (cur === '#/funds' && isStaff()) cur = '#/more';
     const items = navItems();
     nav.innerHTML = items.map(([h, i, l, fab]) => '<a href="' + h + '" class="' + (fab ? 'fab ' : '') + (cur === h ? 'on' : '') + '"' + (cur === h ? ' aria-current="page"' : '') + (fab ? ' aria-label="' + l + '"' : '') + '><span class="i">' + i + '</span>' + (fab ? '' : l) + '</a>').join('');
-    nav.className = 'nav' + (items.length === 2 ? ' two' : '');
+    nav.className = 'nav' + (items.length <= 3 ? ' two' : '');
+  }
+
+  /* ---------- funds (Masjid fund, Dars fund): admin and each fund's manager ---------- */
+  const FUND_IDS = ['ATFS-0000', 'DARS-0000'];
+  const myFundIds = () => (state.user && state.user.role === 'admin') ? FUND_IDS.slice() : ((state.user && state.user.funds) || []);
+  const cap = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
+
+  async function viewFunds() {
+    if (!myFundIds().length) { location.hash = '#/accounts'; return; }
+    busy();
+    try {
+      const list = await api('funds');
+      const admin = state.user.role === 'admin';
+      view.innerHTML = (isStaff() ? '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a>' : '') + '<h2>Funds</h2>' +
+        list.map((f) => '<div class="card acard" data-fund="' + esc(f.id) + '"><div class="hd"><span class="av gold" aria-hidden="true">' + IC.home + '</span><div><div class="t" style="font-weight:700">' + esc(cap(f.name)) + '</div><div class="muted" style="font-size:12px">' +
+          (f.manager ? 'Manager: ' + esc(f.manager.name) : 'No manager yet') + '</div></div>' + (f.manager ? '' : '<span class="chip">No manager</span>') + '</div>' +
+          '<div class="muted">Balance</div><div class="total" style="font-size:30px">' + tk(f.balance) + '<span class="tk">Tk</span></div>' +
+          '<div class="two" style="border-top:1px solid var(--line);margin-top:10px;padding-top:12px"><div><div class="l">' + (f.manager ? 'With ' + esc(f.manager.name.split(' ')[0]) : 'With manager') + '</div><b>' + tk(f.withManager) + ' Tk</b></div>' +
+          (admin ? '<div><div class="l">In Somiti accounts</div><b>' + tk(f.elsewhere) + ' Tk</b></div>' : '<div><div class="l">This month</div><b>' + tk(f.thisMonth) + ' Tk</b></div>') + '</div>' +
+          '<div class="shrow" style="margin-top:14px"><a class="btn" style="margin:0" href="#/give/' + esc(f.id) + '" data-stop>Collect donation</a><a class="btn sec" style="margin:0" href="#/fund/' + esc(f.id) + '" data-stop>Details</a></div></div>').join('');
+      view.querySelectorAll('[data-fund]').forEach((el) => el.onclick = (ev) => { if (ev.target.closest('[data-stop]')) return; location.hash = '#/fund/' + el.dataset.fund; });
+    } catch (e) { fail(e); }
+  }
+
+  async function viewFund(args) {
+    const id = args[0];
+    if (myFundIds().indexOf(id) < 0) { location.hash = myFundIds().length ? '#/funds' : '#/accounts'; return; }
+    busy();
+    try {
+      const d = await api('fundLedger', { fund: id }); const f = d.fund, admin = d.admin;
+      const mName = f.manager ? f.manager.name : '';
+      const lineHtml = (x, i) => {
+        let t = '', s = '', amt = tk(x.amount) + ' Tk', cls = '';
+        if (x.kind === 'donation') { t = x.donors.length === 1 ? x.donors[0].name : x.donors.length + ' donors'; s = (x.donors.length > 1 ? x.donors.map((y) => y.name).slice(0, 3).join(', ') + (x.donors.length > 3 ? ' +' + (x.donors.length - 3) : '') + ' · ' : '') + [x.receipt, x.collectedBy ? 'by ' + x.collectedBy : '', x.withManager ? '' : 'into ' + x.account].filter(Boolean).join(' · '); }
+        else if (x.kind === 'expense') { t = 'Expense · ' + x.purpose; s = [x.receipt, x.account ? 'paid from ' + x.account : ''].filter(Boolean).join(' · '); amt = '−' + amt; cls = ' style="color:var(--red)"'; }
+        else if (x.kind === 'handIn') { t = 'Handed to manager'; s = 'from ' + x.account + (x.note ? ' · ' + x.note.replace(/^Handed to [^·]*(· )?/, '') : ''); }
+        else { t = 'Taken back from manager'; s = 'into ' + x.account + (x.note ? ' · ' + x.note.replace(/^Taken back from [^·]*(· )?/, '') : ''); }
+        return '<div class="item" data-l="' + i + '" role="button" tabindex="0"><div><div class="t">' + esc(t) + '</div><div class="s">' + esc(s) + '</div></div><span class="amt"' + cls + '>' + amt + '</span></div>';
+      };
+      let day = null, hist = '';
+      d.lines.forEach((x, i) => { if (x.date !== day) { hist += (day === null ? '' : '</div>') + '<div class="day">' + esc(String(x.date).replace(/-/g, ' ')) + '</div><div class="card list">'; day = x.date; } hist += lineHtml(x, i); });
+      view.innerHTML = '<a class="back" href="#/funds"><i>' + IC.back + '</i>Funds</a><h2>' + esc(cap(f.name)) + '</h2>' +
+        '<div class="hero"><div class="l">Fund balance</div><div class="big">' + tk(f.balance) + '<span class="tk">Tk</span></div>' +
+        '<div class="foot"><div>' + (mName ? 'With ' + esc(mName) : 'With manager') + '<b>' + tk(f.withManager) + ' Tk</b></div>' + (admin ? '<div style="text-align:right">In Somiti accounts<b>' + tk(f.elsewhere) + ' Tk</b></div>' : '<div style="text-align:right">This month<b>' + tk(f.thisMonth) + ' Tk</b></div>') + '</div></div>' +
+        '<div class="card">' + kvRow('Donations received', tk(f.donations) + ' Tk') + kvRow('Expenses', tk(f.expenses) + ' Tk') + kvRow('Receipts', String(f.receipts)) +
+        kvRow('Manager', mName ? esc(mName) + ' <span class="muted">' + esc(f.manager.id) + '</span>' : '<span class="muted">Not set</span>', true) +
+        (admin ? '<button type="button" class="btn sm sec" id="setm" style="margin-top:10px">' + (mName ? 'Change manager' : 'Choose manager') + '</button>' : '') + '</div>' +
+        '<a class="btn" href="#/give/' + esc(f.id) + '">Collect donation</a>' +
+        (admin ? '<div class="shrow"><button type="button" class="btn sec" id="hin">Give to manager</button><button type="button" class="btn sec" id="hout">Take back</button></div>' : '<div class="infon">' + IC.info + '<span>You keep the cash for this fund. Wrong entry? Ask the admin to void it.</span></div>') +
+        '<h3>History (' + d.lines.length + ')</h3>' + (d.lines.length ? hist + '</div>' : '<div class="card muted">No entries yet.</div>');
+      const again = () => viewFund(args);
+      view.querySelectorAll('[data-l]').forEach((el) => {
+        el.onclick = () => {
+          const x = d.lines[+el.dataset.l]; const items = [];
+          if (x.kind === 'donation') {
+            if (admin && x.receipt) items.push({ label: 'Void receipt…', danger: true, run: () => voidFlow({ tab: 'Receive', receipt: x.receipt }, 'Receipt ' + x.receipt + ' (' + f.name + ', ' + tk(x.amount) + ' Tk)', again) });
+            rowMenu('', items, { x: true, label: 'Receipt ' + (x.receipt || ''), html: '<div class="rcpt"><div class="cap">' + (x.receipt ? 'Receipt ' + esc(x.receipt) : 'Donation') + '</div><div class="nm">' + esc(cap(f.name)) + ' donation</div>' +
+              '<div class="big">' + tk(x.amount) + '<span class="tk">Tk</span></div>' + x.donors.map((y) => kvRow(y.name + (y.mid ? ' · ' + y.mid : ''), tk(y.amount) + ' Tk')).join('') +
+              kvRow('Date', x.date) + (x.collectedBy ? kvRow('Collected by', x.collectedBy) : '') + kvRow('Money is', x.withManager ? 'with the manager' : 'in ' + x.account) + '</div>' });
+          } else if (admin && x.kind === 'expense') {
+            rowMenu('Expense ' + (x.receipt || '') + ' · ' + tk(x.amount) + ' Tk', [{ label: 'Void…', danger: true, run: () => voidFlow(x.receipt ? { tab: 'Expenses', receipt: x.receipt } : { tab: 'Expenses', row: x.row, amount: x.amount }, 'Expense ' + (x.receipt || '') + ' (' + tk(x.amount) + ' Tk)', again) }]);
+          } else if (admin) {
+            rowMenu((x.kind === 'handIn' ? 'Handed to manager' : 'Taken back') + ' · ' + tk(x.amount) + ' Tk', [{ label: 'Void…', danger: true, run: () => voidFlow({ tab: 'Cash', row: x.row, ref: x.receipt, type: x.type, amount: x.amount }, (x.kind === 'handIn' ? 'Handover to manager' : 'Money taken back') + ' ' + tk(x.amount) + ' Tk', again) }]);
+          }
+        };
+        el.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); el.click(); } };
+      });
+      if (!admin) return;
+      $('#setm').onclick = async () => {
+        let users; try { users = await api('users'); } catch (e) { toast(e.message); return; }
+        const list = users.filter((u) => u.status === 'active').map((u) => ({ mid: u.id, name: u.name, sub: u.id + (u.role !== 'member' ? ' · ' + u.role : '') }));
+        const pick = await pickMember(list, 'Choose manager');
+        if (!pick) return;
+        const u = list.find((x) => x.mid === pick);
+        if (!await ask('Make ' + u.name + ' (' + u.mid + ') the manager of the ' + f.name + '?' + (mName ? '\n' + mName + ' will lose access to it.' : '') + '\nThey will get an SMS.')) return;
+        try { const r = await api('setFundManager', { fund: f.id, userId: pick }); toast('Manager set' + (r.sms === 'sent' ? ' · SMS sent' : r.sms ? ' · SMS ' + r.sms : ''), 5000); again(); } catch (e) { toast(e.message, 5000); }
+      };
+      const move = async (dir) => {
+        const toM = dir === 'toManager';
+        const v = await sheet({ title: toM ? 'Hand money to manager' : 'Take money back', text: toM ? 'Money moves from a Somiti account to ' + (mName || 'the manager') + '.' : (mName || 'The manager') + ' holds ' + tk(f.withManager) + ' Tk. Where does it go?',
+          fields: [{ id: 'amount', label: 'Amount (Tk)', type: 'number', inputmode: 'numeric', required: true }, { id: 'account', label: toM ? 'From' : 'Into', options: d.money.map((a) => [a, a]), value: d.money[0] }, { id: 'date', label: 'Date', type: 'date', value: today() }, { id: 'note', label: 'Note (optional)' }], ok: 'Save' });
+        if (!v) return;
+        const amt = Number(v.amount || 0); if (!(amt > 0)) { toast('Enter an amount'); return; }
+        try { await api('fundTransfer', { fund: f.id, dir, amount: amt, account: v.account, date: v.date, note: v.note }); toast('Saved'); again(); } catch (e) { toast(e.message, 5000); }
+      };
+      $('#hin').onclick = () => move('toManager');
+      $('#hout').onclick = () => move('fromManager');
+    } catch (e) { fail(e); }
+  }
+
+  /* Fund donation entry, for staff with "payments" and for the fund's manager. */
+  async function viewGive(args) {
+    const id = FUND_IDS.indexOf(args[0]) >= 0 ? args[0] : 'ATFS-0000';
+    if (!can('payments') && myFundIds().indexOf(id) < 0) { location.hash = '#/accounts'; return; }
+    busy();
+    let init; try { init = await api('fundInit', { fund: id }); } catch (e) { return fail(e); }
+    const F = init.fund, staff = init.staff;
+    const lastCb = store.get('lastCb') || '', lastAcct = store.get('lastFundAcct') || F.acct;
+    const money = staff ? init.money.concat([F.acct]) : [];
+    const acct0 = money.indexOf(lastAcct) >= 0 ? lastAcct : (F.manager ? F.acct : money[0]);
+    const label = (a) => a === F.acct ? (F.manager ? 'With ' + F.manager.name.split(' ')[0] : 'With manager') : a;
+    const opts = init.members.map((a) => '<option value="' + esc(a.mid) + '">' + esc(a.mid + ' · ' + a.name) + '</option>').join('');
+    const tabs = (staff ? [['#/pay', 'Deposit']] : []).concat(init.funds.map((x) => ['#/give/' + x.id, cap(x.name)]));
+    view.innerHTML = '<h2>' + (staff ? 'New payment' : 'Collect donation') + '</h2>' +
+      (tabs.length > 1 ? '<div class="tabs">' + tabs.map(([h, l]) => '<button type="button" data-h="' + h + '" class="' + (h === '#/give/' + id ? 'on' : '') + '">' + esc(l) + '</button>').join('') + '</div>' : '<p class="sub" style="margin-top:-8px">' + esc(cap(F.name)) + '</p>') +
+      '<div class="card" id="payc"><label style="margin-top:0">Donors</label><div id="donors"></div><button type="button" class="btn sm sec" id="addd" style="margin-top:8px">+ Add donor</button>' +
+      '<div class="two"><div><label for="dd">Date</label><input id="dd" type="date" value="' + today() + '"></div>' +
+      (staff ? '<div><label for="cb">Collected by</label><input id="cb" list="cbl" value="' + esc(lastCb) + '" placeholder="Name" autocomplete="off"><datalist id="cbl">' + init.collectors.map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist></div>' : '<div><label>Collected by</label><div class="pick" style="min-height:50px;background:var(--soft)"><span class="t">' + esc(init.me) + '</span></div></div>') + '</div>' +
+      (staff ? '<label id="acctl">Received into</label><div class="opts" id="acctb" role="group" aria-labelledby="acctl">' + money.map((a) => '<button type="button" data-a="' + esc(a) + '">' + esc(label(a)) + '</button>').join('') + '</div>'
+        : '<div class="infon">' + IC.info + '<span>You keep this money for the ' + esc(F.name) + '.</span></div>') +
+      '</div><div id="perr" class="err" role="alert"></div><div style="height:130px"></div>' +
+      '<div class="paybar"><div class="pb-l"><div class="muted" id="bsub">Add a donor</div><div class="total" id="btot">0 Tk</div></div><button type="button" class="btn" id="go" disabled>Save</button></div>';
+    view.querySelectorAll('[data-h]').forEach((b) => b.onclick = () => { if (b.dataset.h !== location.hash) location.hash = b.dataset.h; });
+    let acct = acct0;
+    const paintAcct = () => { if (!staff) return; $('#acctb').querySelectorAll('button').forEach((b) => { const on = b.dataset.a === acct; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
+    if (staff) $('#acctb').querySelectorAll('button').forEach((b) => b.onclick = () => { acct = b.dataset.a; paintAcct(); }); paintAcct();
+    const rows = () => Array.from(document.querySelectorAll('#donors .row')).map((d) => ({ mid: d.querySelector('.dmid').value, name: d.querySelector('.dmid').value ? '' : d.querySelector('.dname').value.trim(), amount: Number(d.querySelector('.damt').value || 0) })).filter((x) => x.amount > 0);
+    const sum = () => { const r = rows(); const t = r.reduce((x, y) => x + y.amount, 0); $('#btot').textContent = tk(t) + ' Tk'; $('#bsub').textContent = r.length ? cap(F.name) + ' · ' + r.length + ' donor' + (r.length > 1 ? 's' : '') : 'Add a donor'; $('#go').disabled = !t; };
+    const donorRow = () => {
+      const d = document.createElement('div'); d.className = 'row'; d.style.marginTop = '8px'; d.style.flexWrap = 'wrap';
+      d.innerHTML = '<select class="dmid" style="flex:1 1 100%" aria-label="Donor"><option value="">Other (type name)</option>' + opts + '</select><input class="dname" placeholder="Name" aria-label="Donor name" style="flex:2" autocomplete="off"><input class="damt" type="number" inputmode="numeric" placeholder="Tk" aria-label="Amount in Taka" style="flex:1"><button type="button" class="btn sm sec drm" aria-label="Remove donor">✕</button>';
+      d.querySelector('.dmid').onchange = (e) => { d.querySelector('.dname').style.display = e.target.value ? 'none' : ''; };
+      d.querySelector('.damt').oninput = sum;
+      d.querySelector('.drm').onclick = () => { d.remove(); sum(); };
+      $('#donors').appendChild(d);
+    };
+    donorRow(); $('#addd').onclick = donorRow;
+    $('#go').onclick = async () => {
+      const b = $('#go'); $('#perr').textContent = '';
+      const donors = rows(); const total = donors.reduce((t, x) => t + x.amount, 0);
+      if (!donors.length) return;
+      const nm = (d) => d.mid ? d.mid + ' · ' + ((init.members.find((m) => m.mid === d.mid) || {}).name || '') : (d.name || '(no name)');
+      if (donors.some((d) => !d.mid && !d.name)) { $('#perr').textContent = 'Every donor needs a name'; return; }
+      const yes = await sheet({ title: 'Save this donation?', html: '<div class="preview">' + donors.map((d) => kvRow(nm(d), tk(d.amount))).join('') + kvRow('Total to ' + F.name, '<span class="total">' + tk(total) + ' Tk</span>', true) + kvRow('Money is', staff ? (acct === F.acct ? 'with the manager' : 'in ' + acct) : 'with you') + '</div>', ok: 'Save ' + tk(total) + ' Tk' });
+      if (!yes) return;
+      b.disabled = true; b.textContent = 'Saving…';
+      try {
+        if (staff) { store.set('lastCb', $('#cb').value.trim()); store.set('lastFundAcct', acct); }
+        const r = await api('addMosjid', { fund: F.id, donors, depositDate: $('#dd').value, collectedBy: staff ? $('#cb').value : '', account: acct, deferSms: true });
+        const dateTxt = $('#dd').value;
+        view.innerHTML = '<div class="card"><h2>Saved</h2>' + kvRow('Receipt', r.receipt) + kvRow('Fund', cap(r.fund || F.name)) + kvRow('Total', tk(r.amount) + ' Tk') + kvRow('Donors', r.donors) +
+          (r.smsPending ? '<div class="kv"><span class="l">SMS to ' + r.smsCount + ' member donor' + (r.smsCount > 1 ? 's' : '') + '</span><span class="v muted" id="smsst">sending…</span></div>' : '') +
+          (r.wa || []).map((w) => '<a class="btn" style="background:#25D366" href="' + esc(w.link) + '" target="_blank" rel="noopener">Send on WhatsApp to ' + esc(w.name) + '</a>').join('') +
+          '<button class="btn sec" id="shr">Share receipt image</button><button class="btn" id="newp">New entry</button></div>';
+        if (r.smsPending) apiLive('sendQueued', { key: r.receipt }).then((q) => { const el = $('#smsst'); if (el) { el.textContent = q.sms === 'sent' ? 'sent ✓' : q.sms; if (q.sms !== 'sent') el.style.color = 'var(--red)'; } })
+          .catch(() => { const el = $('#smsst'); if (el) el.textContent = 'will be sent in a few minutes'; });
+        $('#shr').onclick = () => shareReceipt({ receipt: r.receipt, member: cap(F.name) + ' donation', forText: r.donors, date: dateTxt, amount: r.amount });
+        $('#newp').onclick = () => viewGive([F.id]);
+      } catch (e) { $('#perr').textContent = e.message; toast(e.message, 6000); b.disabled = false; b.textContent = 'Save'; }
+    };
   }
 
   /* ---------- router ---------- */
@@ -260,7 +412,8 @@
     login: viewLogin, dashboard: viewDashboard, accounts: viewAccounts, ledger: viewLedger,
     pay: viewPay, tx: viewTx, more: viewMore, users: viewUsers,
     member: viewMemberForm, profile: viewProfile, expenses: viewExpenses, cash: viewCash, reminders: viewReminders, backups: viewBackups,
-    report: viewReport, health: viewHealth, close: viewClose, scdue: viewScDue, setpin: viewSetPin, acct: viewAcct, dues: viewDues
+    report: viewReport, health: viewHealth, close: viewClose, scdue: viewScDue, setpin: viewSetPin, acct: viewAcct, dues: viewDues,
+    funds: viewFunds, fund: viewFund, give: viewGive
   };
   function go(keepScroll) {
     const parts = (location.hash || '').replace(/^#\//, '').split('/');
@@ -392,14 +545,16 @@
       const pctN = Math.max(0, Math.min(100, parseFloat(pct) || 0));
       const SHOW = 5;
       view.innerHTML = '<div class="hrow"><h2>Dashboard</h2><span class="sub">' + MONTHS[now.getMonth()] + ' ' + now.getFullYear() + '</span></div>' +
-        '<div class="hero"><div class="l">Total balance · both funds</div><div class="big">' + amt(val(/^total balance/i)) + '</div>' +
+        '<div class="hero"><div class="l">Total balance · all funds</div><div class="big">' + amt(val(/^total balance/i)) + '</div>' +
         '<div class="foot"><div>Cash in hand<b>' + (cash === null ? '-' : esc(cash) + ' Tk') + '</b></div><a href="#/cash">Cash book →</a></div></div>' +
         '<div class="grid tiles"><div class="stat tile"><div class="l">Received this month</div><div class="v">' + (recv === null ? '-' : esc(recv) + ' Tk') + '</div>' +
         (pct ? '<div class="bar" role="img" aria-label="' + esc(pct) + ' of members paid"><i style="width:' + pctN + '%"></i></div><div class="s">' + esc(pct) + ' of members paid</div>' : '') + '</div>' +
         '<a class="stat tile" href="#/accounts/due"><div class="l">Members due</div><div class="v' + (due.length ? ' red' : '') + '">' + due.length + '</div>' + (totalDue ? '<div class="s">' + esc(totalDue) + ' Tk to collect</div>' : '') + '</a></div>' +
         '<div class="sech" id="duelist"><b>Members with dues</b>' + (due.length > SHOW ? '<a href="#/accounts/due">See all ' + due.length + '</a>' : '') + '</div><div class="card list">' +
         (due.length ? due.slice(0, SHOW).map((m) => '<div class="item" data-mid="' + esc(m.mid) + '"><div><div class="t">' + esc(m.name) + '</div><div class="s">' + esc(m.mid) + ' · up to ' + esc(mlab(m.paidUpTo)) + '</div></div><div class="row">' + statusChip(m.status) + (can('payments') ? '<a class="btn sm sec" href="#/pay/' + esc(m.mid) + '" data-stop>Collect</a>' : '') + '</div></div>').join('') : '<div class="muted" style="padding:14px 0">Nobody is due.</div>') + '</div>' +
+        (d.funds && d.funds.length ? '<div class="sech"><b>Funds</b><a href="#/funds">Open</a></div><div class="card list">' + d.funds.map((f) => '<div class="item" data-fundgo="' + esc(f.id) + '"><div><div class="t">' + esc(cap(f.name)) + '</div><div class="s">' + (f.manager ? 'Manager: ' + esc(f.manager.name) + ' · holds ' + tk(f.withManager) + ' Tk' : 'No manager yet') + '</div></div><span class="amt">' + tk(f.balance) + ' Tk</span></div>').join('') + '</div>' : '') +
         '<details class="more"><summary>All figures</summary>' + d.left.map(sec).join('') + d.right.map(sec).join('') + '</details>';
+      view.querySelectorAll('[data-fundgo]').forEach((el) => el.onclick = () => { location.hash = '#/fund/' + el.dataset.fundgo; });
       view.querySelectorAll('[data-mid]').forEach((el) => el.onclick = (ev) => { if (ev.target.closest('[data-stop]')) return; location.hash = '#/ledger/' + el.dataset.mid; });
     } catch (e) { fail(e); }
   }
@@ -440,9 +595,9 @@
         const rows = list.filter((a) => is[f](a) && (!q || (a.name + ' ' + a.mid).toLowerCase().indexOf(q) >= 0));
         $('#al').innerHTML = rows.map((a) =>
           '<div class="item' + (a.inactive ? ' off' : '') + '" data-mid="' + esc(a.mid) + '"><div><div class="t">' + esc(a.name) + (a.inactive ? ' <span class="chip xs">Inactive</span>' : '') + (a.scOwed ? ' <span class="chip xs due">SC due ' + tk(a.scOwed) + '</span>' : '') + '</div><div class="s">' + esc(a.mid) + ' · ' + esc(a.totalDeposit) + ' Tk · to ' + esc(mlab(a.paidUpTo)) + (a.holder && a.holder !== a.mid ? ' · under ' + esc(a.holder) : '') + '</div></div>' + statusChip(a.status) + '</div>').join('') +
-          (f === 'all' && (!q || 'masjid mosjid fund atfs-0000'.indexOf(q) >= 0) ? '<div class="item" data-mid="ATFS-0000"><div><div class="t">Masjid fund</div><div class="s">ATFS-0000 · donations</div></div><span class="chip">Fund</span></div>' : '') ||
+          (f === 'all' ? [['ATFS-0000', 'Masjid fund', 'masjid mosjid fund atfs-0000'], ['DARS-0000', 'Dars fund', 'dars fund dars-0000']].filter((x) => !q || x[2].indexOf(q) >= 0).map((x) => '<div class="item" data-mid="' + x[0] + '" data-fundrow="1"><div><div class="t">' + x[1] + '</div><div class="s">' + x[0] + ' · donations</div></div><span class="chip">Fund</span></div>').join('') : '') ||
           '<div class="muted" style="padding:16px 0">No account found</div>';
-        $('#al').querySelectorAll('[data-mid]').forEach((el) => el.onclick = () => location.hash = '#/ledger/' + el.dataset.mid);
+        $('#al').querySelectorAll('[data-mid]').forEach((el) => el.onclick = () => location.hash = (el.dataset.fundrow && myFundIds().indexOf(el.dataset.mid) >= 0 ? '#/fund/' : '#/ledger/') + el.dataset.mid);
       };
       $('#fc').querySelectorAll('button').forEach((b) => b.onclick = () => { f = b.dataset.f; draw(); });
       $('#q').oninput = draw; draw();
@@ -495,7 +650,7 @@
         '<div class="acts"><button class="btn sm sec" id="pdf">Statement PDF</button>' +
         (L.mid !== 'ATFS-0000' ? '<a class="btn sm sec" href="#/profile/' + esc(L.mid) + '">Profile</a>' : '') +
         (L.scOwed && can('payments') ? '<a class="btn sm sec" href="#/scdue/' + esc(L.mid) + '">Collect SC ' + tk(L.scOwed) + ' Tk</a>' : '') + '</div>' +
-        (L.donations && L.donations.length ? '<h3>Masjid fund donations (' + tk(L.donations.reduce((t, d) => t + d.amount, 0)) + ' Tk)</h3><div class="card">' + L.donations.map((d) => '<div class="ent"><div><b>' + esc(d.date) + '</b><div class="muted">' + esc(d.receipt) + '</div></div><div class="amt">' + tk(d.amount) + '</div></div>').join('') + '</div>' : '') +
+        (L.donations && L.donations.length ? '<h3>Fund donations (' + tk(L.donations.reduce((t, d) => t + d.amount, 0)) + ' Tk)</h3><div class="card">' + L.donations.map((d) => '<div class="ent"><div><b>' + esc(d.date) + '</b><div class="muted">' + esc([d.fund ? cap(d.fund) : '', d.receipt].filter(Boolean).join(' · ')) + '</div></div><div class="amt">' + tk(d.amount) + '</div></div>').join('') + '</div>' : '') +
         '<h3>History (' + L.entries.length + ')</h3><div class="card">' +
         (L.entries.map((e, i) => '<div class="ent"><div><b>' + esc(e.forMonth) + '</b><div class="muted">Paid ' + esc(e.date) + (e.receipt ? ' · ' + esc(e.receipt) : '') + (e.remarks ? ' · ' + esc(e.remarks) : '') + '</div>' +
           '<div class="row" style="margin-top:4px;gap:6px">' + (e.receipt ? '<button class="btn sm sec" data-share="' + i + '">Receipt</button>' : '') + (state.user.role === 'admin' ? '<button class="btn sm sec" data-void="' + i + '" aria-label="More actions for ' + esc(e.forMonth) + '">⋯</button>' : '') + '</div></div>' +
@@ -572,7 +727,8 @@
     let init;
     try { init = await api('payInit'); } catch (e) { return fail(e); }
     const list = init.accounts, money = init.money;
-    const mode = args[0] === 'mosjid' ? 'mosjid' : 'member';
+    if (args[0] === 'mosjid') { location.hash = '#/give/ATFS-0000'; return; }
+    const mode = 'member';
     const pre = mode === 'member' && args[0] ? args[0] : '';
     const lastCb = store.get('lastCb') || '', lastAcct = store.get('lastAcct') || '';
     const opts = (sel) => list.map((a) => '<option value="' + esc(a.mid) + '"' + (a.mid === sel ? ' selected' : '') + '>' + esc(a.mid + ' · ' + a.name) + '</option>').join('');
@@ -580,7 +736,7 @@
     const common = '<div class="two"><div><label for="dd">Date</label><input id="dd" type="date" value="' + today() + '"></div>' +
       '<div><label for="cb">Collected by</label><input id="cb" list="cbl" value="' + esc(lastCb) + '" placeholder="Name" autocomplete="off"><datalist id="cbl">' + (init.collectors || []).map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist></div></div>' +
       '<label id="acctl">Received into</label><div class="opts" id="acctb" role="group" aria-labelledby="acctl">' + money.map((a) => '<button type="button" data-a="' + esc(a) + '">' + esc(a) + '</button>').join('') + '</div><select id="acct" class="hidden" aria-hidden="true" tabindex="-1">' + moneyOpts(money, acct0) + '</select>';
-    view.innerHTML = '<h2>New payment</h2><div class="tabs"><button type="button" class="' + (mode === 'member' ? 'on' : '') + '" id="tmem">' + IC.userPlus + 'Member deposit</button><button type="button" class="' + (mode === 'mosjid' ? 'on' : '') + '" id="tmos">' + IC.home + 'Masjid fund</button></div>' +
+    view.innerHTML = '<h2>New payment</h2><div class="tabs"><button type="button" class="on" id="tmem">Deposit</button><button type="button" id="tmos">Masjid fund</button><button type="button" id="tdars">Dars fund</button></div>' +
       '<div class="card" id="payc">' + (mode === 'member'
         ? '<button type="button" class="pick" id="midbtn" aria-label="Choose member">Choose member…</button><input type="hidden" id="mid" value="' + esc(list.some((a) => a.mid === pre) ? pre : '') + '">' +
           '<div id="minfo"></div>' +
@@ -592,47 +748,12 @@
       '</div><div id="perr" class="err" role="alert"></div><div style="height:130px"></div>' +
       '<div class="paybar"><div class="pb-l"><div class="muted" id="bsub">' + (mode === 'member' ? 'Choose a member' : 'Add a donor') + '</div><div class="total" id="btot">0 Tk</div></div><button type="button" class="btn" id="go" disabled>Save</button></div>';
     $('#tmem').onclick = () => { if (mode !== 'member') location.hash = '#/pay'; };
-    $('#tmos').onclick = () => { if (mode !== 'mosjid') location.hash = '#/pay/mosjid'; };
+    $('#tmos').onclick = () => { location.hash = '#/give/ATFS-0000'; };
+    $('#tdars').onclick = () => { location.hash = '#/give/DARS-0000'; };
     const paintAcct = () => $('#acctb').querySelectorAll('button').forEach((b) => { const on = b.dataset.a === $('#acct').value; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     $('#acctb').querySelectorAll('button').forEach((b) => b.onclick = () => { $('#acct').value = b.dataset.a; paintAcct(); }); paintAcct();
     const remember = () => { store.set('lastCb', $('#cb').value.trim()); store.set('lastAcct', $('#acct').value); };
-    const again = (m) => { if (location.hash === (m === 'mosjid' ? '#/pay/mosjid' : '#/pay')) viewPay(m === 'mosjid' ? ['mosjid'] : []); else location.hash = m === 'mosjid' ? '#/pay/mosjid' : '#/pay'; };
-
-    if (mode === 'mosjid') {
-      const rows = () => Array.from(document.querySelectorAll('#donors .row')).map((d) => ({ mid: d.querySelector('.dmid').value, name: d.querySelector('.dmid').value ? '' : d.querySelector('.dname').value.trim(), amount: Number(d.querySelector('.damt').value || 0) })).filter((x) => x.amount > 0);
-      const sum = () => { const r = rows(); const t = r.reduce((x, y) => x + y.amount, 0); $('#btot').textContent = tk(t) + ' Tk'; $('#bsub').textContent = r.length ? 'Masjid fund · ' + r.length + ' donor' + (r.length > 1 ? 's' : '') : 'Add a donor'; $('#go').disabled = !t; };
-      const donorRow = () => {
-        const d = document.createElement('div'); d.className = 'row'; d.style.marginTop = '8px'; d.style.flexWrap = 'wrap';
-        d.innerHTML = '<select class="dmid" style="flex:1 1 100%" aria-label="Donor"><option value="">Other (type name)</option>' + opts('') + '</select><input class="dname" placeholder="Name" aria-label="Donor name" style="flex:2" autocomplete="off"><input class="damt" type="number" inputmode="numeric" placeholder="Tk" aria-label="Amount in Taka" style="flex:1"><button type="button" class="btn sm sec drm" aria-label="Remove donor">✕</button>';
-        d.querySelector('.dmid').onchange = (e) => { d.querySelector('.dname').style.display = e.target.value ? 'none' : ''; };
-        d.querySelector('.damt').oninput = sum;
-        d.querySelector('.drm').onclick = () => { d.remove(); sum(); };
-        $('#donors').appendChild(d);
-      };
-      donorRow(); $('#addd').onclick = donorRow;
-      $('#go').onclick = async () => {
-        const b = $('#go'); $('#perr').textContent = '';
-        const donors = rows(); const total = donors.reduce((t, x) => t + x.amount, 0);
-        if (!donors.length) return;
-        const yes = await sheet({ title: 'Save this donation?', html: '<div class="preview">' + donors.map((d) => kvRow(d.mid || d.name || '(no name)', tk(d.amount))).join('') + kvRow('Total to Masjid fund', '<span class="total">' + tk(total) + ' Tk</span>', true) + '</div>', ok: 'Save ' + tk(total) + ' Tk' });
-        if (!yes) return;
-        b.disabled = true; b.textContent = 'Saving…';
-        try {
-          remember();
-          const r = await api('addMosjid', { donors, depositDate: $('#dd').value, collectedBy: $('#cb').value, account: $('#acct').value, deferSms: true });
-          const dateTxt = $('#dd').value;
-          view.innerHTML = '<div class="card"><h2>Saved</h2>' + kvRow('Receipt', r.receipt) + kvRow('Total', tk(r.amount) + ' Tk') + kvRow('Donors', r.donors) +
-            (r.smsPending ? '<div class="kv"><span class="l">SMS to ' + r.smsCount + ' member donor' + (r.smsCount > 1 ? 's' : '') + '</span><span class="v muted" id="smsst">sending…</span></div>' : '') +
-            (r.wa || []).map((w) => '<a class="btn" style="background:#25D366" href="' + esc(w.link) + '" target="_blank" rel="noopener">Send on WhatsApp to ' + esc(w.name) + '</a>').join('') +
-            '<button class="btn sec" id="shr">Share receipt image</button><button class="btn" id="newp">New entry</button></div>';
-          if (r.smsPending) apiLive('sendQueued', { key: r.receipt }).then((q) => { const el = $('#smsst'); if (el) { el.textContent = q.sms === 'sent' ? 'sent ✓' : q.sms; if (q.sms !== 'sent') el.style.color = 'var(--red)'; } })
-            .catch(() => { const el = $('#smsst'); if (el) el.textContent = 'will be sent in a few minutes'; });
-          $('#shr').onclick = () => shareReceipt({ receipt: r.receipt, member: 'Masjid fund donation', forText: r.donors, date: dateTxt, amount: r.amount });
-          $('#newp').onclick = () => again('mosjid');
-        } catch (e) { $('#perr').textContent = e.message; toast(e.message, 6000); b.disabled = false; b.textContent = 'Save'; }
-      };
-      return;
-    }
+    const again = () => { if (location.hash === '#/pay') viewPay([]); else location.hash = '#/pay'; };
 
     // Member deposit: months and total are worked out on the phone (rates and next month came with payInit). The server checks again when saving.
     const calc = () => {
@@ -717,11 +838,11 @@
       });
       if (t.filter((e) => !e.voided).length >= LIM) { for (let i = groups.length - 1; i >= 0; i--) if (!groups[i].e.voided) { groups.splice(i, 1); break; } } // the oldest receipt may be cut in half
       groups.forEach((g) => {
-        const e = g.e; g.mos = e.mid === 'ATFS-0000'; g.voided = !!e.voided;
+        const e = g.e; g.mos = !!e.fund || e.mid === 'ATFS-0000' || e.mid === 'DARS-0000'; g.voided = !!e.voided;
         g.later = g.rows.some((r) => r.scLater); g.dep = g.rows.reduce((s, r) => s + Number(r.deposit || 0), 0); g.sc = g.rows.reduce((s, r) => s + Number(r.sc || 0), 0);
         const ks = g.rows.map((r) => mk(r.forMonth)).filter((k) => k !== null).sort((a, b) => a - b);
         const n = g.rows.length;
-        if (g.mos) { g.name = n === 1 && e.name ? e.name : 'Masjid fund'; g.forText = 'Masjid fund' + (n > 1 ? ' · ' + n + ' donors' : ''); }
+        if (g.mos) { const fn = cap(e.fund || (e.mid === 'DARS-0000' ? 'Dars fund' : 'Masjid fund')); g.name = fn; g.forText = (n === 1 ? (e.remarks || 'Donation') : n + ' donors · ' + g.rows.map((x) => x.remarks).filter(Boolean).slice(0, 2).join(', ') + (n > 2 ? ' +' + (n - 2) : '')); }
         else {
           g.name = e.name;
           const a = ks[0], b = ks[ks.length - 1];
@@ -731,7 +852,7 @@
       });
       let f = ['dep', 'mos', 'void'].indexOf(args && args[0]) >= 0 ? args[0] : 'all';
       const is = { all: () => true, dep: (g) => !g.mos && !g.voided, mos: (g) => g.mos && !g.voided, void: (g) => g.voided };
-      const F = [['all', 'All'], ['dep', 'Deposits'], ['mos', 'Masjid fund']]; if (full) F.push(['void', 'Voided']);
+      const F = [['all', 'All'], ['dep', 'Deposits'], ['mos', 'Funds']]; if (full) F.push(['void', 'Voided']);
       view.innerHTML = '<h2>Activity</h2><div class="fch" id="fc">' + F.map(([k, l]) => '<button type="button" data-f="' + k + '">' + l + '</button>').join('') + '</div><div id="txl"></div>';
       const open = (g) => {
         const e = g.e, admin = state.user.role === 'admin';
@@ -772,6 +893,7 @@
     if (admin) mem.push(row('#/member', IC.userPlus, 'Add member'), row('#/users', IC.link, 'Users &amp; account linking'));
     if (can('expenses')) mon.push(row('#/expenses', IC.money, 'Expenses'));
     if (isStaff()) mon.push(row('#/cash', IC.book, 'Cash book', 'Cash · Bank · bKash'), row('#/scdue', IC.receipt, 'Service charge due'));
+    if (isStaff() && myFundIds().length) mon.push(row('#/funds', IC.home, admin ? 'Funds &amp; managers' : 'My funds', 'Masjid · Dars'));
     if (isStaff()) rep.push(row('#/report', IC.chart, 'Monthly report'));
     if (admin) rep.push(row('#/reminders', IC.bell, 'Due reminders'), row('#/health', IC.check, 'Data check'), row('#/backups', IC.cloud, 'Backups'));
     view.innerHTML = '<div class="me"><span class="av" aria-hidden="true">' + esc(initials(u.name).slice(0, 1)) + '</span><div><div class="t">' + esc(u.name) + '</div><div class="s">' + esc(u.id) + ' · Signed in</div></div><button type="button" id="lo">Log out</button></div>' +
@@ -882,9 +1004,9 @@
     busy();
     try {
       const [d, money, pend] = await Promise.all([api('expenses', { limit: 100 }), moneyAccounts(), api('pending').catch(() => [])]);
-      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Expenses</h2><div class="grid"><div class="stat"><div class="l">Somiti expenses</div><div class="v">' + tk(d.totals.Somiti) + ' Tk</div></div><div class="stat"><div class="l">Mosjid expenses</div><div class="v">' + tk(d.totals.Mosjid) + ' Tk</div></div>' + (d.totals.Withdrawal ? '<div class="stat"><div class="l">Member withdrawals</div><div class="v">' + tk(d.totals.Withdrawal) + ' Tk</div></div>' : '') + '</div>' +
+      view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Expenses</h2><div class="grid"><div class="stat"><div class="l">Somiti expenses</div><div class="v">' + tk(d.totals.Somiti) + ' Tk</div></div><div class="stat"><div class="l">Masjid fund expenses</div><div class="v">' + tk(d.totals.Mosjid) + ' Tk</div></div><div class="stat"><div class="l">Dars fund expenses</div><div class="v">' + tk(d.totals.Dars || 0) + ' Tk</div></div>' + (d.totals.Withdrawal ? '<div class="stat"><div class="l">Member withdrawals</div><div class="v">' + tk(d.totals.Withdrawal) + ' Tk</div></div>' : '') + '</div>' +
         (pend.length ? '<h3>Waiting for approval (' + pend.length + ')</h3><div class="card">' + pend.map((p) => '<div class="ent"><div><b>' + esc(p.purpose) + '</b> <span class="chip">' + esc(p.fund) + '</span><div class="muted">' + esc(p.date) + ' · by ' + esc(p.by) + ' · from ' + esc(p.paidFrom) + '</div>' + (can('expenses') && p.by !== state.user.id ? '<div class="row" style="gap:6px;margin-top:4px"><button class="btn sm" data-ok="' + esc(p.id) + '">Approve</button><button class="btn sm sec" data-no="' + esc(p.id) + '">Reject</button></div>' : '<div class="muted">Needs a different person to approve</div>') + '</div><div class="amt">' + tk(p.amount) + '</div></div>').join('') + '</div>' : '') +
-        (can('expenses') ? '<h3>New expense</h3><div class="card"><label>Fund</label><div class="tabs"><button class="on" data-fund="Somiti">Somiti</button><button data-fund="Mosjid">🕌 Mosjid</button></div>' +
+        (can('expenses') ? '<h3>New expense</h3><div class="card"><label>Fund</label><div class="tabs"><button class="on" data-fund="Somiti">Somiti</button><button data-fund="Mosjid">Masjid fund</button><button data-fund="Dars">Dars fund</button></div>' +
           '<label>Purpose</label><input id="ep" placeholder="e.g. Bank charge, printing forms"><label>Amount (Tk)</label><input id="ea" type="number" inputmode="numeric"><label>Date</label><input id="ed" type="date" value="' + today() + '"><label>Paid from</label><select id="ef">' + moneyOpts(money) + '</select><label>Remarks (optional)</label><input id="er">' +
           '<button class="btn" id="esave">Save expense</button><div id="eerr" class="err"></div></div>' : '') +
         '<h3>Recent</h3><div class="card">' + (d.rows.map((e) => '<div class="ent"><div><b>' + esc(e.purpose) + '</b> <span class="chip">' + esc(e.fund) + '</span><div class="muted">' + esc(e.date) + (e.paidFrom ? ' · from ' + esc(e.paidFrom) : '') + (e.voucher ? ' · ' + esc(e.voucher) : '') + (e.remarks ? ' · ' + esc(e.remarks) : '') + '</div>' + (state.user.role === 'admin' && e.fund !== 'Withdrawal' ? '<button class="btn sm sec" data-ev="' + esc(e.row) + '|' + esc(e.amount) + '|' + esc(e.voucher) + '" style="margin-top:4px" aria-label="More actions">⋯</button>' : '') + '</div><div class="amt">' + tk(e.amount) + '</div></div>').join('') || '<div class="muted">No expenses yet</div>') + '</div>';
@@ -896,12 +1018,19 @@
         try { const r = await api('decide', { id, approve: ok }); toast(ok ? 'Approved ' + r.voucher : 'Rejected'); viewExpenses(); } catch (e) { toast(e.message, 5000); view.querySelectorAll('[data-ok],[data-no]').forEach((x) => { x.disabled = false; }); }
       });
       let fund = 'Somiti';
-      view.querySelectorAll('[data-fund]').forEach((b) => b.onclick = () => { fund = b.dataset.fund; view.querySelectorAll('[data-fund]').forEach((x) => x.classList.toggle('on', x === b)); });
+      const fundAcct = { Mosjid: 'Masjid fund', Dars: 'Dars fund' };
+      view.querySelectorAll('[data-fund]').forEach((b) => b.onclick = () => {
+        fund = b.dataset.fund; view.querySelectorAll('[data-fund]').forEach((x) => x.classList.toggle('on', x === b));
+        // a fund expense may be paid from the money its manager holds
+        const sel = $('#ef'); if (!sel) return; const cur = sel.value;
+        sel.innerHTML = moneyOpts(money) + (fundAcct[fund] ? '<option value="' + fundAcct[fund] + '">' + fundAcct[fund] + ' (with manager)</option>' : '');
+        if (Array.from(sel.options).some((o) => o.value === cur)) sel.value = cur;
+      });
       if ($('#esave')) $('#esave').onclick = async () => {
         const amt = Number($('#ea').value || 0);
         if (!$('#ep').value.trim()) { $('#eerr').textContent = 'Enter the purpose'; $('#ep').focus(); return; }
         if (!(amt > 0)) { $('#eerr').textContent = 'Enter an amount'; $('#ea').focus(); return; }
-        if (!await ask('Save ' + tk(amt) + ' Tk expense from the ' + fund + ' fund?')) return;
+        if (!await ask('Save ' + tk(amt) + ' Tk expense from the ' + ({ Mosjid: 'Masjid', Dars: 'Dars' }[fund] || fund) + ' fund?')) return;
         const sb = $('#esave'); sb.disabled = true; sb.textContent = 'Saving…'; $('#eerr').textContent = '';
         try { const r = await api('addExpense', { fund, purpose: $('#ep').value, amount: amt, date: $('#ed').value, paidFrom: $('#ef').value, remarks: $('#er').value }); if (r.pending) await info('Saved for approval. This is a big amount, so a different admin or management member must approve it before it counts.'); else toast('Saved ' + r.voucher); viewExpenses(); }
         catch (e) { $('#eerr').textContent = e.message; sb.disabled = false; sb.textContent = 'Save expense'; }
@@ -1042,11 +1171,13 @@
     try {
       const r = await api('monthReport', { month: ym });
       const c = r.collections, e = r.expenses;
+      const fundRows = c.funds ? Object.keys(c.funds).map((k) => [k, c.funds[k]]) : [['Masjid fund', c.mosjid || 0]]; // older server: Masjid only
+      const fundSum = fundRows.reduce((t, x) => t + x[1], 0);
       const kv = (l, v) => '<div class="kv"><span class="l">' + esc(l) + '</span><span class="v">' + esc(v) + '</span></div>';
       view.innerHTML = '<a class="back" href="#/more"><i>' + IC.back + '</i>More</a><h2>Monthly report</h2><input type="month" id="ym" value="' + esc(ym) + '">' +
-        '<h3>' + esc(r.month) + ' · Collections</h3><div class="card">' + kv('Member deposits', tk(c.deposits) + ' Tk') + kv('Service charge', tk(c.serviceCharge) + ' Tk') + kv('Masjid fund', tk(c.mosjid) + ' Tk') + kv('Total received', tk(c.deposits + c.serviceCharge + c.mosjid) + ' Tk') + kv('Entries', c.count) +
+        '<h3>' + esc(r.month) + ' · Collections</h3><div class="card">' + kv('Member deposits', tk(c.deposits) + ' Tk') + kv('Service charge', tk(c.serviceCharge) + ' Tk') + fundRows.map(([n, v]) => kv(cap(n), tk(v) + ' Tk')).join('') + kv('Total received', tk(c.deposits + c.serviceCharge + fundSum) + ' Tk') + kv('Entries', c.count) +
         Object.keys(c.byAccount).map((a) => kv('Into ' + a, tk(c.byAccount[a]) + ' Tk')).join('') + '</div>' +
-        '<h3>Money out</h3><div class="card">' + kv('Somiti expenses', tk(e.Somiti) + ' Tk') + kv('Mosjid expenses', tk(e.Mosjid) + ' Tk') + kv('Member withdrawals', tk(e.Withdrawal || 0) + ' Tk') + kv('Voided entries', r.voided) + '</div>' +
+        '<h3>Money out</h3><div class="card">' + kv('Somiti expenses', tk(e.Somiti) + ' Tk') + kv('Masjid fund expenses', tk(e.Mosjid) + ' Tk') + kv('Dars fund expenses', tk(e.Dars || 0) + ' Tk') + kv('Member withdrawals', tk(e.Withdrawal || 0) + ' Tk') + kv('Voided entries', r.voided) + '</div>' +
         (r.balances ? '<h3>Balances now</h3><div class="card">' + Object.keys(r.balances).map((a) => kv(a, tk(r.balances[a]) + ' Tk')).join('') + '</div>' : '') +
         '<h3>Members</h3><div class="card">' + kv('New members', r.newMembers.length ? r.newMembers.join(', ') : 'none') + kv('Members due', r.due.length) + kv('Inactive (6+ months)', r.due.filter((x) => x.inactive).length) + '</div>' +
         '<button class="btn" id="rpdf">Download PDF</button>';
@@ -1058,8 +1189,8 @@
           const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
           doc.setFontSize(16); doc.text('At-Taqwa Somiti - Monthly Report', 40, 50); doc.setFontSize(11); doc.text(r.month, 40, 68);
           const head = { headStyles: { fillColor: [15, 91, 70] }, styles: { fontSize: 9 } };
-          doc.autoTable(Object.assign({ startY: 85, head: [['Collections', 'Tk']], body: [['Member deposits', tk(c.deposits)], ['Service charge', tk(c.serviceCharge)], ['Masjid fund', tk(c.mosjid)], ['Total received', tk(c.deposits + c.serviceCharge + c.mosjid)]].concat(Object.keys(c.byAccount).map((a) => ['Into ' + a, tk(c.byAccount[a])])) }, head));
-          doc.autoTable(Object.assign({ head: [['Money out', 'Tk']], body: [['Somiti expenses', tk(e.Somiti)], ['Mosjid expenses', tk(e.Mosjid)], ['Member withdrawals', tk(e.Withdrawal || 0)], ['Voided entries (count)', String(r.voided)]] }, head));
+          doc.autoTable(Object.assign({ startY: 85, head: [['Collections', 'Tk']], body: [['Member deposits', tk(c.deposits)], ['Service charge', tk(c.serviceCharge)], ].concat(fundRows.map(([n, v]) => [cap(n), tk(v)])).concat([['Total received', tk(c.deposits + c.serviceCharge + fundSum)]]).concat(Object.keys(c.byAccount).map((a) => ['Into ' + a, tk(c.byAccount[a])])) }, head));
+          doc.autoTable(Object.assign({ head: [['Money out', 'Tk']], body: [['Somiti expenses', tk(e.Somiti)], ['Masjid fund expenses', tk(e.Mosjid)], ['Dars fund expenses', tk(e.Dars || 0)], ['Member withdrawals', tk(e.Withdrawal || 0)], ['Voided entries (count)', String(r.voided)]] }, head));
           if (e.rows.length) doc.autoTable(Object.assign({ head: [['Date', 'Expense', 'Fund', 'Tk']], body: e.rows.map((x) => [x.date, clean(x.purpose), x.fund, tk(x.amount)]) }, head));
           if (r.balances) doc.autoTable(Object.assign({ head: [['Balance now', 'Tk']], body: Object.keys(r.balances).map((a) => [a, tk(r.balances[a])]) }, head));
           doc.autoTable(Object.assign({ head: [['Member ID', 'Name', 'Months due', 'Status']], body: r.due.map((x) => [x.mid, clean(x.name), String(x.due), x.inactive ? 'Inactive' : 'Due']) }, head));
@@ -1202,4 +1333,10 @@
     });
   }
   go();
+  if (state.token) apiLive('me').then((m) => {
+    if (!m || !m.user || !state.user) return;
+    const before = JSON.stringify(state.user.funds || []);
+    state.user = Object.assign({}, state.user, { funds: m.user.funds || [], role: m.user.role, perms: m.user.perms, name: m.user.name }); store.set('user', state.user);
+    if (JSON.stringify(state.user.funds) !== before) { renderChrome(); if (/^#\/(funds|fund|give)/.test(location.hash) && !myFundIds().length) location.hash = '#/accounts'; }
+  }).catch(() => {});
 })();

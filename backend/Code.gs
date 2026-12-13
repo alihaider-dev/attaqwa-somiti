@@ -20,12 +20,27 @@ const CFG = {
     VOID: 'App_Voided', PENDING: 'App_Pending', DOCS: 'App_Documents', PAYIN: 'Payment Entry', SCC: 'App_SC_Collections'
   },
   MOSJID_ID: 'ATFS-0000',
+  DARS_ID: 'DARS-0000',
   SESSION_SECONDS: 6 * 60 * 60,
   MAX_TRIES: 5,
   LOCK_MINUTES: 15,
   LOCK_MAX_MINUTES: 24 * 60,
   HASH_ROUNDS: 200
 };
+
+/* Donation funds. Each lives in the Receive tab under its own ID (like the Masjid fund always has).
+ * key = the name used in the Expenses "Fund" column; acct = money "with the fund manager" (cash book account). */
+const FUNDS = [
+  { id: 'ATFS-0000', key: 'Mosjid', name: 'Masjid fund', acct: 'Masjid fund' },
+  { id: 'DARS-0000', key: 'Dars', name: 'Dars fund', acct: 'Dars fund' }
+];
+function fundOf_(x) { x = String(x || '').trim(); return FUNDS.find(f => f.id === x || f.key === x) || null; }
+function isFund_(mid) { return FUNDS.some(f => f.id === mid); }
+function fundAccounts_() { return FUNDS.map(f => f.acct); }
+function fundManagerId_(f) { return String(getSettings_()['FUND_MANAGER_' + f.key.toUpperCase()] || '').trim().toUpperCase(); }
+function managesFund_(u, f) { return !!(u && f && fundManagerId_(f) && fundManagerId_(f) === String(u.UserID).toUpperCase()); }
+function canFund_(u, f) { return !!f && (u.Role === 'admin' || managesFund_(u, f)); }
+function myFunds_(u) { return FUNDS.filter(f => canFund_(u, f)); }
 
 const USER_COLS = ['UserID', 'Name', 'Phone', 'Role', 'Perms', 'PINHash', 'Salt', 'Status', 'FailedTries', 'LockedUntil', 'LastLogin', 'LockCount', 'MustChangePin'];
 const ACCT_COLS = ['MID', 'AccountName', 'HolderUserID', 'LinkedAt', 'LinkedBy', 'Reason', 'PrevHolder']; // PrevHolder = who held it before the last move (lets an undo bring back everything that moved together)
@@ -142,6 +157,12 @@ function getSettings_() {
     return out;
   });
 }
+function setSetting_(key, value, note) {
+  const s = sh_(CFG.TABS.SETTINGS); const v = s.getDataRange().getValues();
+  const i = v.findIndex(r => String(r[0]).trim() === key);
+  if (i >= 0) s.getRange(i + 1, 2).setValue(value); else s.appendRow([key, value, note || '']);
+  SpreadsheetApp.flush(); bust_();
+}
 function audit_(user, action, details) {
   sh_(CFG.TABS.AUDIT).appendRow([new Date(), user ? user.UserID : 'system', action, typeof details === 'string' ? details : JSON.stringify(details)]);
 }
@@ -201,7 +222,7 @@ function setup() {
   const info = readInfo_();
   const newU = [], newA = [];
   Object.keys(info).forEach(mid => {
-    if (mid === CFG.MOSJID_ID) return;
+    if (isFund_(mid)) return;
     if (!haveA.has(mid)) newA.push([mid, info[mid].name, mid, new Date(), 'setup', 'initial import', '']);
     if (!haveU.has(mid)) newU.push([mid, info[mid].name, info[mid].phone, 'member', '', '', '', 'active', 0, '', '', 0, '']);
   });
@@ -285,14 +306,19 @@ function doPost(e) {
         me: () => me_(u),
         logout: () => { CacheService.getScriptCache().remove('s_' + b.token); return true; },
         changePin: () => changePin_(u, b),
-        dashboard: () => { if (!isStaff_(u)) throw new Error('Not allowed'); return readDashboard_(); },
+        dashboard: () => { if (!isStaff_(u)) throw new Error('Not allowed'); return Object.assign({}, readDashboard_(), { funds: u.Role === 'admin' ? FUNDS.map(fundSummary_) : [] }); },
         accounts: () => accounts_(u),
         ledger: () => ledger_(u, b.mid),
         preview: () => { if (!can_(u, 'payments')) throw new Error('Not allowed'); return preview_(b.mid, b.count); },
         payInit: () => payInit_(u),
-        sendQueued: () => { if (!can_(u, 'payments')) throw new Error('Not allowed'); return sendQueued_(b.key); },
+        sendQueued: () => { if (!can_(u, 'payments') && !myFunds_(u).length) throw new Error('Not allowed'); return sendQueued_(b.key); },
         addPayment: () => addPayment_(u, b),
-        addMosjid: () => addMosjid_(u, b),
+        addMosjid: () => addFundDonation_(u, b),
+        funds: () => { const f = myFunds_(u); if (!f.length) throw new Error('Not allowed'); return f.map(fundSummary_); },
+        fundLedger: () => fundLedger_(u, b.fund),
+        fundInit: () => fundInit_(u, b.fund),
+        setFundManager: () => { requireAdmin_(u); return setFundManager_(u, b.fund, b.userId); },
+        fundTransfer: () => { requireAdmin_(u); return fundTransfer_(u, b); },
         transactions: () => { if (!isStaff_(u)) throw new Error('Not allowed'); return transactions_(b.limit || 50); },
         users: () => { requireAdmin_(u); return listUsers_(); },
         resetPin: () => { requireAdmin_(u); return resetPin_(u, b.userId, b.sendSms); },
@@ -307,7 +333,7 @@ function doPost(e) {
         expenses: () => { if (!isStaff_(u)) throw new Error('Not allowed'); return listExpenses_(b.limit || 100); },
         addExpense: () => addExpense_(u, b),
         cashbook: () => { if (!isStaff_(u)) throw new Error('Not allowed'); return cashbook_(); },
-        acctLedger: () => { if (!isStaff_(u)) throw new Error('Not allowed'); return acctLedger_(b.account, b.month); },
+        acctLedger: () => { if (!isStaff_(u)) throw new Error('Not allowed'); if (fundAccounts_().indexOf(String(b.account || '')) >= 0 && u.Role !== 'admin') throw new Error('Not allowed'); return acctLedger_(b.account, b.month); },
         addCash: () => { requireAdmin_(u); return addCash_(u, b); },
         reconcile: () => { requireAdmin_(u); return reconcile_(u, b); },
         reminders: () => { requireAdmin_(u); return reminders_(u, !!b.send); },
@@ -342,7 +368,7 @@ function doPost(e) {
 }
 
 /* ---------------- one-time save ID (stops double saves) ---------------- */
-const ONCE_ACTIONS = ['addPayment', 'addMosjid', 'addExpense', 'addCash', 'reconcile', 'collectSc', 'decide', 'closeAccount', 'voidEntry', 'addMember'];
+const ONCE_ACTIONS = ['addPayment', 'addMosjid', 'fundTransfer', 'setFundManager', 'addExpense', 'addCash', 'reconcile', 'collectSc', 'decide', 'closeAccount', 'voidEntry', 'addMember'];
 /**
  * The app sends the same rid when it retries a save it got no answer for.
  * First time: run it and remember the answer for 6 hours. Same rid again: give back the remembered answer, save nothing.
@@ -394,7 +420,7 @@ function login_(b) {
   audit_(u, 'login', '');
   return { token, user: publicUser_(u) };
 }
-function publicUser_(u) { return { id: u.UserID, name: u.Name, role: u.Role, perms: String(u.Perms || '').split(',').filter(Boolean), mustChangePin: String(u.MustChangePin || '').toUpperCase() === 'YES' }; }
+function publicUser_(u) { return { id: u.UserID, name: u.Name, role: u.Role, funds: FUNDS.filter(f => managesFund_(u, f)).map(f => f.id), perms: String(u.Perms || '').split(',').filter(Boolean), mustChangePin: String(u.MustChangePin || '').toUpperCase() === 'YES' }; }
 function me_(u) { return { user: publicUser_(u), settings: getSettings_() }; }
 function changePin_(u, b) {
   if (hash_(String(b.oldPin || ''), u.Salt) !== u.PINHash) throw new Error('Old PIN is wrong');
@@ -503,11 +529,11 @@ function ledger_(u, mid) {
   const rows = receiveRows_().filter(r => r.mid === mid);
   rows.sort((a, b) => (b.date - a.date) || ((b.forMonth || 0) - (a.forMonth || 0)));
   const summary = readDashboard_().members.find(m => m.mid === mid) || null;
-  const don = mid === CFG.MOSJID_ID ? [] : receiveRows_().filter(r => r.mid === CFG.MOSJID_ID && r.donorId === mid).sort((a, b) => b.date - a.date);
+  const don = isFund_(mid) ? [] : receiveRows_().filter(r => isFund_(r.mid) && r.donorId === mid).sort((a, b) => b.date - a.date);
   return {
     mid, name: info.name, phone: isStaff_(u) ? info.phone : '', summary,
     entries: rows.map(r => ({ row: r.row, date: fmtDate_(r.date), forMonth: fmtMonth_(r.forMonth), deposit: r.deposit, sc: r.sc, remarks: r.remarks, receipt: r.receipt, collectedBy: r.collectedBy })),
-    donations: don.map(r => ({ date: fmtDate_(r.date), amount: r.deposit, receipt: r.receipt })),
+    donations: don.map(r => ({ date: fmtDate_(r.date), amount: r.deposit, receipt: r.receipt, fund: fundOf_(r.mid).name })),
     scOwed: (scDueMap_()[mid] || { amount: 0 }).amount
   };
 }
@@ -515,7 +541,7 @@ function ledger_(u, mid) {
 function transactions_(limit) {
   const rows = receiveRows_();
   rows.sort((a, b) => (b.date - a.date) || (b.row - a.row));
-  const out = rows.slice(0, Math.min(limit, 300)).map(r => ({ row: r.row, date: fmtDate_(r.date), forMonth: fmtMonth_(r.forMonth), mid: r.mid, name: r.name, deposit: r.deposit, sc: r.sc, remarks: r.remarks, receipt: r.receipt, collectedBy: r.collectedBy, account: r.account, scLater: r.scLater, _t: r.date ? r.date.getTime() : 0 }));
+  const out = rows.slice(0, Math.min(limit, 300)).map(r => ({ row: r.row, date: fmtDate_(r.date), forMonth: fmtMonth_(r.forMonth), mid: r.mid, name: r.name, deposit: r.deposit, sc: r.sc, remarks: r.remarks, receipt: r.receipt, collectedBy: r.collectedBy, account: r.account, scLater: r.scLater, fund: isFund_(r.mid) ? fundOf_(r.mid).name : '', _t: r.date ? r.date.getTime() : 0 }));
   // Voided receive entries (read-only copies from App_Voided) so the Activity screen can show them struck through.
   let voided = [];
   try {
@@ -525,7 +551,7 @@ function transactions_(limit) {
       const d = toDate_(r[0]) || (r[0] ? new Date(r[0]) : null), fm = toDate_(r[1]) || (r[1] ? new Date(r[1]) : null);
       const at = v['Voided At'] instanceof Date ? v['Voided At'] : toDate_(v['Voided At']);
       if (!d || isNaN(d.getTime())) return null;
-      return { voided: true, row: 0, date: fmtDate_(d), forMonth: fm && !isNaN(fm.getTime()) ? fmtMonth_(fm) : '', mid: String(r[2]).trim(), name: r[3], deposit: num_(r[4]), sc: num_(r[5]), remarks: String(r[6] || ''), receipt: String(r[7] || ''), collectedBy: String(r[8] || ''), account: String(r[11] || '').trim(), scLater: String(r[13] || '').trim(),
+      return { voided: true, row: 0, fund: isFund_(String(r[2]).trim()) ? fundOf_(String(r[2]).trim()).name : '', date: fmtDate_(d), forMonth: fm && !isNaN(fm.getTime()) ? fmtMonth_(fm) : '', mid: String(r[2]).trim(), name: r[3], deposit: num_(r[4]), sc: num_(r[5]), remarks: String(r[6] || ''), receipt: String(r[7] || ''), collectedBy: String(r[8] || ''), account: String(r[11] || '').trim(), scLater: String(r[13] || '').trim(),
         voidReason: String(v['Reason'] || ''), voidedBy: String(v['Voided By'] || ''), voidedAt: at ? fmtDate_(at) : '', _t: d.getTime() };
     }).filter(x => x);
   } catch (e) { voided = []; }
@@ -559,7 +585,7 @@ function nextMonths_(mid, count, rows) {
 
 function preview_(mid, count) {
   count = Math.max(1, Math.min(60, Number(count) || 1));
-  if (mid === CFG.MOSJID_ID) throw new Error('Use Mosjid Fund entry');
+  if (isFund_(mid)) throw new Error('Use the fund donation entry');
   const info = readInfo_()[mid]; if (!info) throw new Error('Unknown Member ID');
   const sc = num_(getSettings_().SERVICE_CHARGE_PER_MONTH);
   const dep = monthlyDeposit_();
@@ -594,7 +620,7 @@ function addPayment_(u, b) {
   const mid = String(b.mid || '').trim();
   const count = Math.max(1, Math.min(60, Number(b.count) || 1));
   const info = readInfo_()[mid];
-  if (!info || mid === CFG.MOSJID_ID) throw new Error('Choose a valid Member ID');
+  if (!info || isFund_(mid)) throw new Error('Choose a valid Member ID');
   const depDate = toDate_(b.depositDate) || new Date();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('Another save is running. Try again in a moment.');
@@ -644,11 +670,17 @@ function addPayment_(u, b) {
 }
 
 /**
- * Mosjid Fund donation, split per donor. b.donors = [{ mid: 'ATFS-0002' or '', name: 'Khokon', amount: 100 }, ...]
+ * Fund donation (Masjid fund, Dars fund), split per donor. b.fund = fund ID (old app: none = Masjid fund).
+ * b.donors = [{ mid: 'ATFS-0002' or '', name: 'Khokon', amount: 100 }, ...]
  * One receipt number for the whole entry, one Receive row per donor (Remarks = donor name, Donor ID = member ID).
+ * Who: staff with "payments", or the fund's manager. A manager's collection is money WITH HIM (account = the fund's
+ * own account), collected by him; he cannot choose another account.
  */
-function addMosjid_(u, b) {
-  if (!can_(u, 'payments')) throw new Error('Not allowed');
+function addFundDonation_(u, b) {
+  const f = fundOf_(b.fund || CFG.MOSJID_ID);
+  if (!f) throw new Error('Unknown fund');
+  const staff = can_(u, 'payments'), mgr = managesFund_(u, f);
+  if (!staff && !mgr) throw new Error('Not allowed');
   const info = readInfo_();
   let donors = Array.isArray(b.donors) ? b.donors : [];
   if (!donors.length && b.amount) donors = [{ mid: '', name: String(b.donors || b.name || ''), amount: b.amount }]; // old app format
@@ -656,29 +688,31 @@ function addMosjid_(u, b) {
     .filter(d => d.amount > 0);
   if (!donors.length) throw new Error('Add at least one donor with an amount');
   donors.forEach(d => {
-    if (d.mid) { if (!info[d.mid]) throw new Error('Unknown donor ID ' + d.mid); d.name = d.name || info[d.mid].name; }
+    if (d.mid) { if (!info[d.mid] || isFund_(d.mid)) throw new Error('Unknown donor ID ' + d.mid); d.name = d.name || info[d.mid].name; }
     if (!d.name) throw new Error('Every donor needs a name');
   });
   const depDate = toDate_(b.depositDate) || new Date();
-  const fund = info[CFG.MOSJID_ID] || { name: 'Mosjid Fund' };
-  const acct = checkAccount_(b.account);
+  const fundName = f.id === CFG.MOSJID_ID && info[CFG.MOSJID_ID] ? info[CFG.MOSJID_ID].name : f.name; // Masjid rows keep their old name
+  // Manager (not staff): always into the fund's own account, collected by him. Staff: any money account, or the fund's account.
+  const acct = mgr && !staff ? f.acct : checkAccount_(b.account, f);
+  const collectedBy = mgr && !staff ? String(u.Name || u.UserID) : String(b.collectedBy || '');
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('Another save is running. Try again in a moment.');
   let result;
   try {
     const receipt = nextReceipt_();
     const now = new Date();
-    writeReceive_(donors.map(d => [depDate, monthStart_(depDate), CFG.MOSJID_ID, fund.name, d.amount, 0, d.name, receipt, String(b.collectedBy || ''), now, u.UserID, acct, d.mid]));
+    writeReceive_(donors.map(d => [depDate, monthStart_(depDate), f.id, fundName, d.amount, 0, d.name, receipt, collectedBy, now, u.UserID, acct, d.mid]));
     const total = donors.reduce((t, d) => t + d.amount, 0);
-    result = { receipt, amount: total, donors: donors.map(d => d.name + ' ' + d.amount).join(', ') };
-    audit_(u, 'add_mosjid', result);
+    result = { receipt, amount: total, fund: f.name, account: acct, donors: donors.map(d => d.name + ' ' + d.amount).join(', ') };
+    audit_(u, f.id === CFG.MOSJID_ID ? 'add_mosjid' : 'add_fund_donation', result);
   } finally { lock.releaseLock(); }
   // Donors who are members get a confirmation, like a deposit does. Foreign numbers get a WhatsApp link instead.
   if (b.sendSms !== false && String(getSettings_().SMS_ON_PAYMENT).toUpperCase() === 'YES') {
     const name = getSettings_().SOMITI_NAME || 'At-Taqwa Somiti'; const queue = []; result.wa = [];
     donors.filter(d => d.mid).forEach(d => {
       const h = holderPhone_(d.mid);
-      const msg = name + ': Mosjid Fund donation ' + d.amount.toLocaleString('en-US') + ' Tk received from ' + d.mid + ' (' + d.name + '). JazakAllah. Receipt ' + result.receipt;
+      const msg = name + ': ' + f.name.replace(/^./, c => c.toUpperCase()) + ' donation ' + d.amount.toLocaleString('en-US') + ' Tk received from ' + d.mid + ' (' + d.name + '). JazakAllah. Receipt ' + result.receipt;
       if (normPhone_(h.phone)) queue.push({ to: h.to, phone: h.phone, msg });
       else if (waNumber_(h.phone)) result.wa.push({ name: d.name, link: waLink_(h.phone, msg) });
     });
@@ -689,6 +723,103 @@ function addMosjid_(u, b) {
     }
   }
   return result;
+}
+
+/** One fund's figures. balance = donations - fund expenses (same rule as the Dashboard tab).
+ *  withManager = money the manager holds: his collections + money handed to him - money taken back - fund expenses paid from it. */
+function fundSummary_(f) {
+  const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth(), 1);
+  let donations = 0, withManager = 0, thisMonth = 0; const rec = {}, donorsSeen = {};
+  receiveRows_().forEach(r => {
+    if (r.mid !== f.id) return;
+    donations += r.deposit; if (r.account === f.acct) withManager += r.deposit;
+    if (r.date && r.date >= m0) thisMonth += r.deposit;
+    rec[r.receipt || 'row' + r.row] = 1; donorsSeen[(r.donorId || r.remarks || '').toLowerCase()] = 1;
+  });
+  let expenses = 0;
+  expenseRows_().forEach(e => { if (e.fund === f.key) expenses += e.amount; if (e.paidFrom === f.acct) withManager -= e.amount; });
+  rowsAsObjects_(CFG.TABS.CASH, CASH_COLS).forEach(c => { if (c.Type !== 'TRANSFER') return; const a = num_(c.Amount); if (c.To === f.acct) withManager += a; if (c.From === f.acct) withManager -= a; });
+  const mid = fundManagerId_(f);
+  const mu = mid ? rowsAsObjects_(CFG.TABS.USERS, USER_COLS).find(x => String(x.UserID).toUpperCase() === mid) : null;
+  const balance = donations - expenses;
+  return { id: f.id, key: f.key, name: f.name, acct: f.acct, manager: mid ? { id: mid, name: mu ? mu.Name : mid } : null,
+    donations, expenses, balance, withManager, elsewhere: balance - withManager, thisMonth, receipts: Object.keys(rec).length, donors: Object.keys(donorsSeen).filter(Boolean).length };
+}
+
+/** Everything that happened to one fund, newest first: donations (one line per receipt), expenses, handovers. */
+function fundLedger_(u, fundId) {
+  const f = fundOf_(fundId);
+  if (!canFund_(u, f)) throw new Error('Not allowed');
+  const lines = []; const grp = {};
+  receiveRows_().forEach(r => {
+    if (r.mid !== f.id) return;
+    const k = r.receipt || 'row' + r.row;
+    let g = grp[k];
+    if (!g) { g = grp[k] = { kind: 'donation', t: r.date ? r.date.getTime() : 0, date: fmtDate_(r.date), receipt: r.receipt, row: r.row, amount: 0, donors: [], account: r.account, collectedBy: r.collectedBy, withManager: r.account === f.acct }; lines.push(g); }
+    g.amount += r.deposit; g.donors.push({ name: r.remarks || r.name, mid: r.donorId, amount: r.deposit });
+  });
+  expenseRows_().forEach(e => { if (e.fund === f.key) lines.push({ kind: 'expense', t: e.date ? e.date.getTime() : 0, date: fmtDate_(e.date), receipt: e.voucher, row: e.row, amount: e.amount, purpose: e.purpose, account: e.paidFrom }); });
+  rowsAsObjects_(CFG.TABS.CASH, CASH_COLS).forEach(c => {
+    if (c.Type !== 'TRANSFER' || (c.To !== f.acct && c.From !== f.acct)) return;
+    const d = toDate_(c.Date);
+    lines.push({ kind: c.To === f.acct ? 'handIn' : 'handOut', t: d ? d.getTime() : 0, date: fmtDate_(d), receipt: String(c.Ref || ''), row: c._row, amount: num_(c.Amount), account: c.To === f.acct ? c.From : c.To, note: String(c.Note || ''), type: c.Type });
+  });
+  lines.sort((a, b) => (b.t - a.t) || (b.row - a.row)); lines.forEach(x => delete x.t);
+  return { fund: fundSummary_(f), lines: lines.slice(0, 400), admin: u.Role === 'admin', money: u.Role === 'admin' ? moneyAccounts_() : [] };
+}
+
+/** What the donation screen needs. A manager gets member names only (no balances or dues). */
+function fundInit_(u, fundId) {
+  const f = fundOf_(fundId || CFG.MOSJID_ID);
+  if (!f) throw new Error('Unknown fund');
+  const staff = can_(u, 'payments'), mgr = managesFund_(u, f);
+  if (!staff && !mgr) throw new Error('Not allowed');
+  const info = readInfo_();
+  const members = Object.keys(info).filter(m => /^ATFS-/.test(m) && !isFund_(m)).sort().map(m => ({ mid: m, name: info[m].name }));
+  const funds = FUNDS.filter(x => can_(u, 'payments') || managesFund_(u, x)).map(x => ({ id: x.id, name: x.name }));
+  const mid = fundManagerId_(f);
+  const mu = mid ? rowsAsObjects_(CFG.TABS.USERS, USER_COLS).find(x => String(x.UserID).toUpperCase() === mid) : null;
+  return { fund: { id: f.id, name: f.name, acct: f.acct, manager: mid ? { id: mid, name: mu ? mu.Name : mid } : null }, funds, members,
+    staff, money: staff ? moneyAccounts_() : [], collectors: staff ? collectorNames_() : [], me: String(u.Name || u.UserID) };
+}
+
+/** Admin picks (or removes) the member who manages a fund. The new manager gets an SMS. */
+function setFundManager_(admin, fundId, userId) {
+  const f = fundOf_(fundId); if (!f) throw new Error('Unknown fund');
+  userId = String(userId || '').trim().toUpperCase();
+  const old = fundManagerId_(f);
+  let mu = null;
+  if (userId) {
+    mu = rowsAsObjects_(CFG.TABS.USERS, USER_COLS).find(x => String(x.UserID).toUpperCase() === userId);
+    if (!mu) throw new Error('Unknown login ID ' + userId);
+    if (mu.Status !== 'active') throw new Error(userId + ' has no own login (linked under another account holder)');
+  }
+  setSetting_('FUND_MANAGER_' + f.key.toUpperCase(), userId, 'Login ID that manages the ' + f.name);
+  audit_(admin, 'set_fund_manager', { fund: f.id, from: old, to: userId });
+  let sms = '';
+  if (mu && userId !== old && mu.Phone) {
+    const name = getSettings_().SOMITI_NAME || 'At-Taqwa Somiti';
+    sms = sendSms_(userId, mu.Phone, name + ': You now manage the ' + f.name + '. Open the app, then Funds, to collect donations and see the fund. Keep the cash safe.');
+  }
+  const out = fundSummary_(f); out.sms = sms; return out;
+}
+
+/** Admin records money moving between the Somiti accounts and the fund manager.
+ *  dir 'toManager': from a money account to the manager. 'fromManager': the manager gives it back / it goes to the bank. */
+function fundTransfer_(u, b) {
+  const f = fundOf_(b.fund); if (!f) throw new Error('Unknown fund');
+  const acct = checkAccount_(b.account);
+  const amount = num_(b.amount); if (amount <= 0) throw new Error('Enter an amount');
+  const toMgr = b.dir === 'toManager';
+  if (!toMgr && b.dir !== 'fromManager') throw new Error('Choose the direction');
+  if (!toMgr) { const have = fundSummary_(f).withManager; if (amount > have) throw new Error('The manager holds only ' + have.toLocaleString('en-US') + ' Tk of the ' + f.name); }
+  const mgr = fundManagerId_(f);
+  const note = (toMgr ? 'Handed to ' : 'Taken back from ') + (mgr || 'fund manager') + (b.note ? ' · ' + String(b.note).trim() : '');
+  const ref = 'CB-' + Utilities.formatDate(new Date(), tz_(), 'yyMMddHHmmss');
+  sh_(CFG.TABS.CASH).appendRow([dateOut_(toDate_(b.date) || new Date()), 'TRANSFER', toMgr ? acct : f.acct, toMgr ? f.acct : acct, amount, note, ref, new Date(), u.UserID]);
+  audit_(u, 'fund_transfer', { fund: f.id, dir: b.dir, acct, amount, ref });
+  markDirty_();
+  return { ref, fund: fundSummary_(f) };
 }
 
 /* ---------------- SMS (BulkSMSBD) ---------------- */
@@ -849,8 +980,9 @@ function setPerms_(admin, userId, perms) {
 function moneyAccounts_() {
   return String(getSettings_().MONEY_ACCOUNTS || 'Cash,Bank,bKash').split(',').map(x => x.trim()).filter(Boolean);
 }
-function checkAccount_(a) {
-  const list = moneyAccounts_();
+/** f: a fund whose own account (money with its manager) is also allowed here; true = any fund account (cash book views). */
+function checkAccount_(a, f) {
+  const list = moneyAccounts_().concat(f === true ? fundAccounts_() : f ? [f.acct] : []);
   a = String(a || '').trim() || list[0];
   if (list.indexOf(a) < 0) throw new Error('Unknown money account: ' + a);
   return a;
@@ -946,12 +1078,12 @@ function expenseRowsRead_() {
   if (last < 2) return [];
   return s.getRange(2, 1, last - 1, 9).getValues().map((r, i) => ({
     row: i + 2, date: toDate_(r[0]), purpose: String(r[1] || ''), amount: num_(r[2]), remarks: String(r[3] || ''),
-    fund: ['Mosjid', 'Withdrawal'].indexOf(String(r[4] || '')) >= 0 ? String(r[4]) : 'Somiti', paidFrom: String(r[5] || '').trim(), voucher: String(r[6] || ''), by: String(r[8] || '')
+    fund: ['Mosjid', 'Dars', 'Withdrawal'].indexOf(String(r[4] || '')) >= 0 ? String(r[4]) : 'Somiti', paidFrom: String(r[5] || '').trim(), voucher: String(r[6] || ''), by: String(r[8] || '')
   })).filter(x => x.amount);
 }
 function listExpenses_(limit) {
   const rows = expenseRows_().sort((a, b) => (b.date - a.date) || (b.row - a.row));
-  const tot = { Somiti: 0, Mosjid: 0, Withdrawal: 0 }; rows.forEach(r => tot[r.fund] += r.amount);
+  const tot = { Somiti: 0, Mosjid: 0, Dars: 0, Withdrawal: 0 }; rows.forEach(r => tot[r.fund] += r.amount);
   return { totals: tot, rows: rows.slice(0, limit).map(r => Object.assign({}, r, { date: fmtDate_(r.date) })) };
 }
 function addExpense_(u, b) {
@@ -959,8 +1091,8 @@ function addExpense_(u, b) {
   const amount = num_(b.amount);
   if (amount <= 0) throw new Error('Enter an amount');
   const purpose = String(b.purpose || '').trim(); if (!purpose) throw new Error('Enter the purpose');
-  const fund = b.fund === 'Mosjid' ? 'Mosjid' : 'Somiti'; // Dashboard counts "Mosjid" vs everything else
-  const acct = checkAccount_(b.paidFrom);
+  const fund = b.fund === 'Mosjid' || b.fund === 'Dars' ? b.fund : 'Somiti'; // Dashboard: "Mosjid" and "Dars" are their own funds
+  const acct = checkAccount_(b.paidFrom, fundOf_(fund)); // a fund expense may be paid from the money its manager holds
   const d = toDate_(b.date) || new Date();
   const data = { date: Utilities.formatDate(d, tz_(), 'yyyy-MM-dd'), purpose, amount, fund, paidFrom: acct, remarks: String(b.remarks || '') };
   const limit = num_(getSettings_().APPROVAL_OVER);
@@ -1147,10 +1279,10 @@ function cashMoves_() {
     const v = r.deposit + (r.scLater ? 0 : r.sc); const a = r.account || accts[0];
     const k = r.receipt ? r.receipt + '|' + a + '|' + r.date.getTime() : 'row' + r.row;
     if (!grp[k]) { grp[k] = { d: r.date, a, v: 0, n: 0, mid: r.mid, name: r.name, receipt: r.receipt, donors: [] }; order.push(k); }
-    grp[k].v += v; grp[k].n++; if (r.mid === CFG.MOSJID_ID && r.remarks) grp[k].donors.push(r.remarks);
+    grp[k].v += v; grp[k].n++; if (isFund_(r.mid) && r.remarks) grp[k].donors.push(r.remarks);
   });
   order.forEach(k => { const g = grp[k];
-    const text = g.mid === CFG.MOSJID_ID ? 'Mosjid Fund donation' + (g.donors.length ? ' · ' + g.donors.slice(0, 3).join(', ') + (g.donors.length > 3 ? ' +' + (g.donors.length - 3) : '') : '') : g.mid + ' ' + g.name + ' · ' + g.n + ' month' + (g.n > 1 ? 's' : '');
+    const text = isFund_(g.mid) ? fundOf_(g.mid).name.replace(/^./, c => c.toUpperCase()) + ' donation' + (g.donors.length ? ' · ' + g.donors.slice(0, 3).join(', ') + (g.donors.length > 3 ? ' +' + (g.donors.length - 3) : '') : '') : g.mid + ' ' + g.name + ' · ' + g.n + ' month' + (g.n > 1 ? 's' : '');
     mv(g.d, g.a, g.v, text, 'receipt', g.receipt, 1); });
   rowsAsObjects_(CFG.TABS.SCC, SCC_COLS).forEach(r => { const d = toDate_(r.Date); if (!d || d < start) return; mv(d, r.Account || accts[0], num_(r.Amount), r.MID + ' ' + r.Name + ' · late service charge', 'sc', String(r.Receipt || ''), 1); });
   expenseRows_().forEach(r => { if (r.date && r.date >= start) mv(r.date, r.paidFrom || accts[0], -r.amount, (r.fund === 'Withdrawal' ? '' : r.fund + ' expense · ') + r.purpose, 'expense', r.voucher, 3); });
@@ -1160,7 +1292,7 @@ function cashMoves_() {
 function acctLedger_(account, ym) {
   const cm = cashMoves_();
   if (!cm.started) return { started: false, accounts: cm.accts };
-  const acct = checkAccount_(account);
+  const acct = checkAccount_(account, true);
   const now = new Date(); const m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
   const y = m ? +m[1] : now.getFullYear(), mo = m ? +m[2] - 1 : now.getMonth();
   const from = new Date(y, mo, 1), to = new Date(y, mo + 1, 1);
@@ -1526,6 +1658,47 @@ function applyDashboardV2() {
   Logger.log('Dashboard updated. Old formulas saved in App_Audit_Log.');
 }
 
+/**
+ * One-time change for the Dars fund (run from the editor). Dashboard tab:
+ * - Dars donations are not counted as member deposits (B3), Dars expenses not as Somiti expenses (B5)
+ * - new DARS FUND block (A18:B21; 2 rows are inserted above the member table), Total Balance includes it (B12)
+ * - "Receive total" check counts Dars donations (F19)
+ * Refuses to run if any of those cells is not exactly what it expects. Old formulas are saved in App_Audit_Log.
+ */
+function applyFundsSheet() {
+  if (props_().getProperty('FUNDS_V1')) { Logger.log('Already done. Nothing changed.'); return; }
+  const d = ss_().getSheetByName(CFG.TABS.DASH);
+  const expect = {
+    B3: '=SUMIFS(Receive!E2:E,Receive!C2:C,"<>ATFS-0000")-SUMIFS(Expenses!C2:C,Expenses!E2:E,"Withdrawal")',
+    B5: '=SUMIFS(Expenses!C2:C,Expenses!E2:E,"<>Mosjid",Expenses!E2:E,"<>Withdrawal")',
+    B12: '=B6+B10',
+    F19: '=IF(SUM(Receive!E2:E)+SUM(Receive!F2:F)=B3+B4+B8+SUMIFS(Expenses!C2:C,Expenses!E2:E,"Withdrawal"),"OK","MISMATCH")'
+  };
+  Object.keys(expect).forEach(a => { if (d.getRange(a).getFormula() !== expect[a]) throw new Error('Dashboard ' + a + ' is not what this update expects. Nothing changed.'); });
+  if (String(d.getRange(21, 1).getValue()).trim() !== 'MID') throw new Error('Member table header is not on row 21. Nothing changed.');
+  const free = d.getRange(18, 1, 3, 2).getValues();
+  if (free.some(r => r.some(x => String(x).trim() !== ''))) throw new Error('Dashboard A18:B20 is not empty. Nothing changed.');
+  const old = {}; Object.keys(expect).forEach(a => { old[a] = expect[a]; }); old.A12 = String(d.getRange(12, 1).getValue());
+  d.insertRowsBefore(20, 2); // member table moves from row 21 to 23; its formulas follow automatically
+  d.getRange(7, 1, 4, 2).copyTo(d.getRange(18, 1, 4, 2), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  d.getRange(18, 1, 4, 1).setValues([['DARS FUND'], ['Dars Donations'], ['Dars Expenses'], ['Dars Fund Balance']]);
+  const now = {
+    B19: '=SUMIFS(Receive!E2:E,Receive!C2:C,"' + CFG.DARS_ID + '")',
+    B20: '=SUMIFS(Expenses!C2:C,Expenses!E2:E,"Dars")',
+    B21: '=B19-B20',
+    B3: '=SUMIFS(Receive!E2:E,Receive!C2:C,"<>ATFS-0000",Receive!C2:C,"<>' + CFG.DARS_ID + '")-SUMIFS(Expenses!C2:C,Expenses!E2:E,"Withdrawal")',
+    B5: '=SUMIFS(Expenses!C2:C,Expenses!E2:E,"<>Mosjid",Expenses!E2:E,"<>Dars",Expenses!E2:E,"<>Withdrawal")',
+    B12: '=B6+B10+B21',
+    F19: '=IF(SUM(Receive!E2:E)+SUM(Receive!F2:F)=B3+B4+B8+B19+SUMIFS(Expenses!C2:C,Expenses!E2:E,"Withdrawal"),"OK","MISMATCH")'
+  };
+  Object.keys(now).forEach(a => d.getRange(a).setFormula(now[a]));
+  d.getRange(12, 1).setValue('Total Balance (all funds)');
+  SpreadsheetApp.flush(); bust_();
+  audit_(null, 'dashboard_funds_v1', { old, new: now });
+  props_().setProperty('FUNDS_V1', '1');
+  Logger.log('Dashboard updated for the Dars fund. Old formulas saved in App_Audit_Log.');
+}
+
 /** One-time: lock the old Payment Entry tab (warning only) so nobody enters payments outside the app. */
 function retireOldForm() {
   const s = ss_().getSheetByName(CFG.TABS.PAYIN); if (!s) { Logger.log('No Payment Entry tab'); return; }
@@ -1568,13 +1741,14 @@ function monthReport_(ym) {
   const y = m ? +m[1] : now.getFullYear(), mo = m ? +m[2] - 1 : now.getMonth();
   const from = new Date(y, mo, 1), to = new Date(y, mo + 1, 1);
   const inM = d => d && d >= from && d < to;
-  const col = { deposits: 0, serviceCharge: 0, mosjid: 0, byAccount: {}, count: 0 };
+  const col = { deposits: 0, serviceCharge: 0, mosjid: 0, funds: {}, byAccount: {}, count: 0 };
+  FUNDS.forEach(f => { col.funds[f.name] = 0; });
   receiveRows_().forEach(r => { if (!inM(r.date)) return; col.count++;
     const scNow = r.scLater ? 0 : r.sc;
-    if (r.mid === CFG.MOSJID_ID) col.mosjid += r.deposit; else { col.deposits += r.deposit; col.serviceCharge += scNow; }
+    if (isFund_(r.mid)) { col.funds[fundOf_(r.mid).name] += r.deposit; if (r.mid === CFG.MOSJID_ID) col.mosjid += r.deposit; } else { col.deposits += r.deposit; col.serviceCharge += scNow; }
     const a = r.account || 'not recorded'; col.byAccount[a] = (col.byAccount[a] || 0) + r.deposit + scNow; });
   rowsAsObjects_(CFG.TABS.SCC, SCC_COLS).forEach(r => { const d = toDate_(r.Date); if (!inM(d)) return; const v = num_(r.Amount); col.serviceCharge += v; col.lateServiceCharge = (col.lateServiceCharge || 0) + v; const a = r.Account || 'not recorded'; col.byAccount[a] = (col.byAccount[a] || 0) + v; });
-  const exp = { Somiti: 0, Mosjid: 0, Withdrawal: 0, rows: [] };
+  const exp = { Somiti: 0, Mosjid: 0, Dars: 0, Withdrawal: 0, rows: [] };
   expenseRows_().forEach(e => { if (!inM(e.date)) return; const f = e.fund; exp[f] = (exp[f] || 0) + e.amount; exp.rows.push({ date: fmtDate_(e.date), purpose: e.purpose, amount: e.amount, fund: f }); });
   const newMembers = rowsAsObjects_(CFG.TABS.ACCTS, ACCT_COLS).filter(a => inM(toDate_(a.LinkedAt) || (a.LinkedAt instanceof Date ? a.LinkedAt : null)) && /^new/.test(a.Reason)).map(a => a.MID + ' ' + a.AccountName);
   const voided = rowsAsObjects_(CFG.TABS.VOID, VOID_COLS).filter(v => inM(v['Voided At'] instanceof Date ? v['Voided At'] : toDate_(v['Voided At']))).length;
@@ -1636,7 +1810,7 @@ function dataHealth_() {
   if (lastSms && /^not sent/.test(String(lastSms.Result))) issues.push({ mid: '', name: 'SMS', issue: 'Last SMS was ' + String(lastSms.Result).slice(0, 120) });
   const users = rowsAsObjects_(CFG.TABS.USERS, USER_COLS);
   Object.keys(info).forEach(mid => {
-    if (mid === CFG.MOSJID_ID) return; const i = info[mid]; const f = i.fields;
+    if (isFund_(mid)) return; const i = info[mid]; const f = i.fields;
     if (String(f.Status || '') === 'Closed') return;
     if (!i.phone) issues.push({ mid, name: i.name, issue: 'No mobile number' });
     else if (!normPhone_(i.phone) && !waNumber_(i.phone)) issues.push({ mid, name: i.name, issue: 'Mobile is not a phone number: "' + i.phone + '"' });
@@ -1653,7 +1827,7 @@ function monthlySummarySms_() {
   const prev = new Date(); prev.setDate(0);
   const r = monthReport_(Utilities.formatDate(prev, tz_(), 'yyyy-MM'));
   const c = r.collections, e = r.expenses;
-  alert_(r.month + ': collected ' + (c.deposits + c.serviceCharge + c.mosjid).toLocaleString('en-US') + ' Tk, expenses ' + (e.Somiti + e.Mosjid).toLocaleString('en-US') + ' Tk, ' + r.due.length + ' members due. Full report in the app: More > Monthly report.');
+  alert_(r.month + ': collected ' + (c.deposits + c.serviceCharge + Object.keys(c.funds || {}).reduce((t, k) => t + c.funds[k], 0)).toLocaleString('en-US') + ' Tk, expenses ' + (e.Somiti + e.Mosjid + (e.Dars || 0)).toLocaleString('en-US') + ' Tk, ' + r.due.length + ' members due. Full report in the app: More > Monthly report.');
 }
 
 
@@ -1670,7 +1844,7 @@ function scDueMap_() {
     const out = {};
     if (!rate) return out;
     receiveRows_().forEach(r => {
-      if (r.mid === CFG.MOSJID_ID || r.deposit <= 0 || r.sc > 0) return;
+      if (isFund_(r.mid) || r.deposit <= 0 || r.sc > 0) return;
       const o = out[r.mid] || (out[r.mid] = { months: [], rows: [], amount: 0 });
       o.months.push(fmtMonth_(r.forMonth)); o.rows.push(r.row); o.amount += rate;
     });
